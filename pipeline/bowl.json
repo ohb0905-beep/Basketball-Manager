@@ -1,0 +1,11 @@
+{
+  "_reference": "Approximated by eye from the IOMEDIA overview and centre-court views (viewed only) and broadcast stills: black courtside rows, navy lower bowl, a suite/club band carrying two LED ribbons, navy upper bowl. Offsets are measured outward from the base rounded rectangle.",
+  "base": { "halfLengthM": 17.6, "halfWidthM": 11.9, "cornerRadiusM": 3.0 },
+  "seat": { "widthM": 0.52, "aisleM": 1.2 },
+  "levels": [
+    { "name": "Courtside", "innerOffsetM": 0.0, "firstRowHeightM": 0.0, "rakeDeg": 7, "rowDepthM": 0.95, "rows": 3, "sections": 16, "seatColor": "#141414", "frontWallM": 0.0 },
+    { "name": "Lower", "innerOffsetM": 3.6, "firstRowHeightM": 1.1, "rakeDeg": 24, "rowDepthM": 0.82, "rows": 22, "sections": 28, "seatColor": "#1f3b82", "frontWallM": 1.1 },
+    { "name": "Upper", "innerOffsetM": 26.6, "firstRowHeightM": 14.6, "rakeDeg": 32, "rowDepthM": 0.78, "rows": 19, "sections": 24, "seatColor": "#1f3b82", "frontWallM": 1.2 }
+  ],
+  "suites": { "innerOffsetM": 22.6, "depthM": 4.0, "bottomM": 9.2, "topM": 14.6 }
+}
