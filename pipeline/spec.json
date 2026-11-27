@@ -1,0 +1,55 @@
+{
+  "COURT": {
+    "lengthM": 28.65,
+    "widthM": 15.24,
+    "threePtRadiusM": 7.24,
+    "cornerThreeM": 6.71,
+    "cornerStraightLenM": 4.27,
+    "laneWidthM": 4.88,
+    "ftLineFromBaselineM": 5.79,
+    "ftCircleRadiusM": 1.83,
+    "centerCircleRadiusM": 1.83,
+    "restrictedRadiusM": 1.22,
+    "lineWidthM": 0.0508,
+    "apronM": 2
+  },
+  "HOOP": {
+    "rimHeightM": 3.05,
+    "rimInnerDiameterM": 0.457,
+    "rimTubeRadiusM": 0.009,
+    "rimCenterFromBaselineM": 1.6,
+    "backboardFromBaselineM": 1.22,
+    "backboardWidthM": 1.83,
+    "backboardHeightM": 1.07,
+    "backboardBottomM": 2.9,
+    "backboardThicknessM": 0.03
+  },
+  "BALL": {
+    "diameterM": 0.24,
+    "massKg": 0.62,
+    "restitution": 0.85,
+    "rimRestitution": 0.6,
+    "backboardRestitution": 0.7
+  },
+  "ARENA": {
+    "scoreboard": {
+      "widthM": 25.22,
+      "lengthM": 16.05,
+      "heightM": 14.53
+    },
+    "seatTarget": 18064,
+    "eyeHeightM": 1.75
+  },
+  "hoopCenters": {
+    "home": {
+      "x": -12.725,
+      "y": 3.05,
+      "z": 0
+    },
+    "away": {
+      "x": 12.725,
+      "y": 3.05,
+      "z": 0
+    }
+  }
+}
