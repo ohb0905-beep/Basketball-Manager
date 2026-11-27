@@ -2,7 +2,12 @@
 // Character space at model scale: 1.81 m tall, facing +Z, the right hand on -X.
 // Each move lists its keys and where the ball is (which hand) over time; the engine
 // reads the timing (release etc.) from MOVE_TIMING in ../engine-side data.
-import type { Key, Pose } from './rig';
+//
+// The moves carry their own travel: `travel` is where the character is on the floor frame
+// the move started in, and the feet are keyed on that frame too. A planted foot keeps the
+// same value from key to key while the body travels over it, so it never slides; to move
+// a foot, lift it (ankle above the floor) and put it down somewhere else.
+import type { Key, Pose } from './keys';
 
 /** A hand, both hands, a point in character space (a bounce on the floor), or released. */
 export type BallHold = 'R' | 'L' | 'both' | 'free' | [number, number, number];
@@ -60,11 +65,15 @@ const jumper: MoveDef = {
     {
       t: 0.38,
       pose: {
-        // Rising: legs extend, ball comes up the middle past the face.
+        // Rising: legs extend, heels start to come up, ball comes up the middle past the face.
         hips: [0, 0.97, -0.05],
         hipsRot: [4, 0, 0],
         spine: [2, 0, 0],
         head: [-10, 0, 0],
+        footR: [-0.16, 0.11, -0.01],
+        footL: [0.15, 0.11, -0.15],
+        toeR: [0, -0.8, 0.7],
+        toeL: [0, -0.8, 0.7],
         handR: [-0.13, 1.48, 0.3],
         palmR: [0, 1, 0.2],
         fingersR: [0.15, 0.4, -1],
@@ -98,8 +107,9 @@ const jumper: MoveDef = {
         hips: [0, 1.3, -0.03],
         spine: [-3, 0, 0],
         head: [-12, 0, 0],
-        footR: [-0.15, 0.32, -0.05],
-        footL: [0.14, 0.31, -0.16],
+        travel: [0, 0.06],
+        footR: [-0.15, 0.32, 0.01],
+        footL: [0.14, 0.31, -0.1],
         handR: [-0.12, 2.12, 0.28],
         palmR: [0, 0.35, 1],
         fingersR: [0, 1, -0.2],
@@ -113,8 +123,9 @@ const jumper: MoveDef = {
       pose: {
         // Follow-through: "reach into the cookie jar", fingers pointing down at the rim.
         hips: [0, 1.28, -0.03],
-        footR: [-0.15, 0.3, -0.05],
-        footL: [0.14, 0.29, -0.16],
+        travel: [0, 0.09],
+        footR: [-0.15, 0.3, 0.04],
+        footL: [0.14, 0.29, -0.07],
         handR: [-0.12, 2.1, 0.36],
         palmR: [0, -0.55, -0.8],
         fingersR: [0, -0.8, 0.6],
@@ -130,8 +141,9 @@ const jumper: MoveDef = {
         hipsRot: [8, 0, 0],
         spine: [6, 0, 0],
         head: [-6, 0, 0],
-        footR: [-0.15, 0.086, -0.05],
-        footL: [0.14, 0.086, -0.15],
+        travel: [0, 0.12],
+        footR: [-0.15, 0.086, 0.07],
+        footL: [0.14, 0.086, -0.03],
         toeR: flat,
         toeL: flat,
         handR: [-0.2, 1.55, 0.36],
@@ -141,7 +153,7 @@ const jumper: MoveDef = {
         palmL: [-1, 0, 0],
       },
     },
-    { t: 1.35, pose: { ...STAND } },
+    { t: 1.35, pose: { ...STAND, hips: [0, 0.9, -0.05], footR: [-0.15, 0.086, 0.07], footL: [0.14, 0.086, -0.03] } },
   ],
   ball: [
     [0, 'both'],
@@ -162,6 +174,10 @@ const fadeaway: MoveDef = {
         hipsRot: [0, 0, 0],
         spine: [-4, 0, 0],
         head: [-10, 0, 0],
+        footR: [-0.16, 0.11, -0.01],
+        footL: [0.15, 0.11, -0.15],
+        toeR: [0, -0.8, 0.7],
+        toeL: [0, -0.8, 0.7],
         handR: [-0.13, 1.5, 0.28],
         palmR: [0, 1, 0.2],
         fingersR: [0.15, 0.4, -1],
@@ -177,8 +193,9 @@ const fadeaway: MoveDef = {
         hips: [0, 1.14, -0.1],
         hipsRot: [-6, 0, 0],
         spine: [-10, 0, 0],
-        footR: [-0.15, 0.2, -0.02],
-        footL: [0.14, 0.18, -0.16],
+        travel: [0, -0.02],
+        footR: [-0.15, 0.2, -0.04],
+        footL: [0.14, 0.18, -0.18],
         toeR: pointed,
         toeL: pointed,
         handR: [-0.12, 1.8, 0.1],
@@ -195,9 +212,10 @@ const fadeaway: MoveDef = {
         hipsRot: [-9, 0, 0],
         spine: [-16, 0, 0],
         head: [-16, 0, 0],
-        footR: [-0.14, 0.62, 0.3],
+        travel: [0, -0.24],
+        footR: [-0.14, 0.62, 0.06],
         kneeR: [0, 0.4, 1],
-        footL: [0.14, 0.34, -0.14],
+        footL: [0.14, 0.34, -0.38],
         handR: [-0.12, 2.06, 0.2],
         palmR: [0, 0.35, 1],
         fingersR: [0, 1, -0.25],
@@ -210,7 +228,9 @@ const fadeaway: MoveDef = {
       t: 0.78,
       pose: {
         hips: [0, 1.26, -0.14],
-        footR: [-0.14, 0.55, 0.26],
+        travel: [0, -0.43],
+        footR: [-0.14, 0.55, -0.17],
+        footL: [0.14, 0.3, -0.57],
         handR: [-0.12, 2.04, 0.28],
         palmR: [0, -0.55, -0.8],
         fingersR: [0, -0.8, 0.6],
@@ -225,9 +245,10 @@ const fadeaway: MoveDef = {
         hipsRot: [4, 0, 0],
         spine: [0, 0, 0],
         head: [-4, 0, 0],
-        footR: [-0.15, 0.086, -0.02],
+        travel: [0, -0.7],
+        footR: [-0.15, 0.086, -0.72],
         kneeR: [0, 0, 1],
-        footL: [0.14, 0.086, -0.18],
+        footL: [0.14, 0.086, -0.88],
         toeR: flat,
         toeL: flat,
         handR: [-0.2, 1.55, 0.34],
@@ -236,7 +257,7 @@ const fadeaway: MoveDef = {
         handL: [0.24, 1.35, 0.2],
       },
     },
-    { t: 1.45, pose: { ...STAND } },
+    { t: 1.45, pose: { ...STAND, hips: [0, 0.9, -0.05], footR: [-0.15, 0.086, -0.72], footL: [0.14, 0.086, -0.88] } },
   ],
   ball: [
     [0, 'both'],
@@ -273,11 +294,12 @@ const floater: MoveDef = {
     {
       t: 0.15,
       pose: {
-        // Plant the left foot, ball to the chest.
+        // Plant the left foot, ball to the chest; the body has come forward over the right foot.
         hips: [0, 0.86, 0.04],
-        footR: [-0.13, 0.22, -0.18],
+        travel: [0, 0.25],
+        footR: [-0.13, 0.2, 0.3],
         toeR: pointed,
-        footL: [0.13, 0.086, 0.18],
+        footL: [0.13, 0.086, 0.43],
         toeL: flat,
         handR: [-0.12, 1.28, 0.3],
         handL: [0.06, 1.32, 0.34],
@@ -291,9 +313,10 @@ const floater: MoveDef = {
         hipsRot: [4, 0, 0],
         spine: [2, 0, 0],
         head: [-12, 0, 0],
-        footR: [-0.13, 0.55, 0.3],
+        travel: [0, 0.45],
+        footR: [-0.13, 0.55, 0.75],
         kneeR: [0, 0.3, 1],
-        footL: [0.13, 0.2, -0.02],
+        footL: [0.13, 0.2, 0.43],
         toeL: pointed,
         handR: [-0.12, 1.72, 0.32],
         palmR: [0, 1, 0.2],
@@ -307,8 +330,9 @@ const floater: MoveDef = {
       pose: {
         // Release on the way up: soft flick from high, off-arm out for protection.
         hips: [0, 1.22, 0.1],
-        footR: [-0.13, 0.62, 0.3],
-        footL: [0.13, 0.32, -0.04],
+        travel: [0, 0.62],
+        footR: [-0.13, 0.62, 0.92],
+        footL: [0.13, 0.32, 0.58],
         handR: [-0.1, 2.06, 0.42],
         palmR: [0, 0.45, 1],
         fingersR: [0, 1, -0.1],
@@ -322,6 +346,9 @@ const floater: MoveDef = {
       t: 0.55,
       pose: {
         hips: [0, 1.24, 0.12],
+        travel: [0, 0.8],
+        footR: [-0.13, 0.6, 1.1],
+        footL: [0.13, 0.3, 0.76],
         handR: [-0.1, 2.04, 0.5],
         palmR: [0, -0.5, -0.8],
         fingersR: [0, -0.8, 0.6],
@@ -335,9 +362,10 @@ const floater: MoveDef = {
         hipsRot: [10, 0, 0],
         spine: [8, 0, 0],
         head: [-4, 0, 0],
-        footR: [-0.13, 0.086, 0.22],
+        travel: [0, 1.05],
+        footR: [-0.13, 0.086, 1.27],
         kneeR: [0, 0, 1],
-        footL: [0.13, 0.086, -0.04],
+        footL: [0.13, 0.086, 1.01],
         toeR: flat,
         toeL: flat,
         handR: [-0.26, 1.1, 0.22],
@@ -347,7 +375,7 @@ const floater: MoveDef = {
         palmL: [-1, 0, 0],
       },
     },
-    { t: 1.1, pose: { ...STAND } },
+    { t: 1.1, pose: { ...STAND, hips: [0, 0.9, -0.05], footR: [-0.13, 0.086, 1.27], footL: [0.13, 0.086, 1.01] } },
   ],
   ball: [
     [0, 'both'],
@@ -371,9 +399,10 @@ const layup: MoveDef = {
         hipsRot: [2, 0, 0],
         spine: [2, 0, 0],
         head: [-16, 0, 0],
-        footR: [-0.13, 0.64, 0.3],
+        travel: [0, 0.45],
+        footR: [-0.13, 0.64, 0.75],
         kneeR: [0, 0.4, 1],
-        footL: [0.13, 0.22, -0.02],
+        footL: [0.13, 0.22, 0.43],
         toeL: pointed,
         handR: [-0.16, 1.32, 0.42],
         palmR: [0, 1, 0],
@@ -392,8 +421,9 @@ const layup: MoveDef = {
         hips: [0, 1.36, 0.14],
         spine: [-6, 0, 0],
         head: [-26, 0, 0],
-        footR: [-0.13, 0.82, 0.26],
-        footL: [0.13, 0.42, -0.06],
+        travel: [0, 0.72],
+        footR: [-0.13, 0.82, 0.98],
+        footL: [0.13, 0.42, 0.66],
         handR: [-0.1, 2.0, 0.58],
         palmR: [0, 0.85, -0.5],
         fingersR: [0, 0.5, 0.85],
@@ -408,6 +438,9 @@ const layup: MoveDef = {
       pose: {
         // Fingertip roll: the fingers flick up, the palm still faces the sky.
         hips: [0, 1.34, 0.16],
+        travel: [0, 0.85],
+        footR: [-0.13, 0.8, 1.11],
+        footL: [0.13, 0.4, 0.79],
         handR: [-0.1, 2.08, 0.6],
         palmR: [0, 0.4, -0.9],
         fingersR: [0, 0.9, 0.4],
@@ -415,7 +448,7 @@ const layup: MoveDef = {
       },
     },
     { t: 0.86, pose: { ...floater.keys[5].pose, hips: [0, 0.84, 0.18] } },
-    { t: 1.15, pose: { ...STAND } },
+    { t: 1.15, pose: { ...STAND, hips: [0, 0.9, -0.05], footR: [-0.13, 0.086, 1.27], footL: [0.13, 0.086, 1.01] } },
   ],
   ball: [
     [0, 'both'],
@@ -480,9 +513,22 @@ const crossover: MoveDef = {
         hips: [-0.02, 0.76, -0.02],
       },
     },
-    { t: 0.38, pose: { handL: [0.2, 0.52, 0.36], palmL: [-0.6, -0.8, 0], fingersL: [-0.3, -0.5, 0.8], handR: [-0.28, 0.7, 0.22] } },
-    { t: 0.5, pose: { ...LOW_LEFT, hips: [0.1, 0.78, 0.0] } },
-    { t: 0.8, pose: { ...LOW_LEFT } },
+    {
+      t: 0.38,
+      pose: {
+        handL: [0.2, 0.52, 0.36],
+        palmL: [-0.6, -0.8, 0],
+        fingersL: [-0.3, -0.5, 0.8],
+        handR: [-0.28, 0.7, 0.22],
+        // The right foot pushes off; the left is in the air, stepping out.
+        travel: [0.2, 0.07],
+        footL: [0.38, 0.16, 0.0],
+      },
+    },
+    // Left foot lands wide; the right comes off the floor to follow.
+    { t: 0.5, pose: { ...LOW_LEFT, hips: [0.1, 0.78, 0.0], travel: [0.4, 0.16], footL: [0.66, 0.086, 0.24], footR: [-0.04, 0.17, 0.06] } },
+    { t: 0.66, pose: { travel: [0.46, 0.22], footR: [0.3, 0.086, 0.1] } },
+    { t: 0.8, pose: { ...LOW_LEFT, travel: [0.48, 0.24], footR: [0.3, 0.086, 0.1], footL: [0.66, 0.086, 0.24] } },
   ],
   ball: [
     [0, 'R'],
@@ -496,12 +542,15 @@ const crossover: MoveDef = {
 const betweenLegs: MoveDef = {
   keys: [
     { t: 0, pose: { ...STAND, ...LOW, footL: [0.2, 0.086, -0.02] } },
+    // Left foot off the floor, stepping through.
+    { t: 0.09, pose: { hips: [0, 0.75, 0.02], spine: [21, 0, 0], handR: [-0.27, 0.67, 0.28], travel: [-0.01, 0.1], footL: [0.21, 0.17, 0.3] } },
     {
       t: 0.18,
       pose: {
-        // Left foot lunges forward; the ball is pushed down between the legs.
-        footL: [0.22, 0.086, 0.42],
-        footR: [-0.2, 0.086, -0.16],
+        // Left foot lands in a lunge; the ball is pushed down between the legs.
+        travel: [-0.02, 0.2],
+        footL: [0.2, 0.086, 0.62],
+        footR: [-0.22, 0.086, 0.04],
         hips: [0, 0.7, 0.08],
         spine: [24, 0, 0],
         handR: [-0.22, 0.56, 0.3],
@@ -511,8 +560,21 @@ const betweenLegs: MoveDef = {
     },
     { t: 0.3, pose: { handR: [-0.2, 0.62, 0.16], handL: [0.26, 0.5, 0.1], palmL: [-0.6, -0.6, 0.4], fingersL: [-0.2, -0.6, 0.6] } },
     { t: 0.44, pose: { handL: [0.3, 0.6, 0.16], palmL: [-0.2, -1, 0.1] } },
-    { t: 0.66, pose: { ...LOW_LEFT, footL: [0.26, 0.086, 0.2], hips: [0.04, 0.76, 0.02] } },
-    { t: 0.9, pose: { ...LOW_LEFT } },
+    // Right foot comes up off the floor to square the stance.
+    {
+      t: 0.55,
+      pose: {
+        hips: [0.02, 0.73, 0.05],
+        hipsRot: [12, 4, 0],
+        spine: [21, 3, 0],
+        handL: [0.32, 0.7, 0.22],
+        handR: [-0.22, 0.76, 0.18],
+        travel: [-0.01, 0.32],
+        footR: [-0.19, 0.17, 0.17],
+      },
+    },
+    { t: 0.66, pose: { ...LOW_LEFT, hips: [0.04, 0.76, 0.02], travel: [0, 0.42], footL: [0.2, 0.086, 0.62], footR: [-0.16, 0.086, 0.3] } },
+    { t: 0.9, pose: { ...LOW_LEFT, travel: [0.02, 0.44], footL: [0.2, 0.086, 0.62], footR: [-0.16, 0.086, 0.3] } },
   ],
   ball: [
     [0, 'R'],
@@ -547,11 +609,25 @@ const behindBack: MoveDef = {
         elbowR: [-0.6, 0.2, -0.6],
         hipsRot: [12, 16, 0],
         spine: [16, 6, 0],
+        // Right foot pushes, left foot in the air stepping out.
+        travel: [0.12, 0.06],
+        footL: [0.34, 0.16, 0.0],
       },
     },
-    { t: 0.46, pose: { handR: [-0.22, 0.8, -0.1], handL: [0.36, 0.58, 0.02], palmL: [-0.3, -0.9, 0.2], fingersL: [0, -0.4, 0.9] } },
-    { t: 0.6, pose: { ...LOW_LEFT, hipsRot: [12, 4, 0] } },
-    { t: 0.95, pose: { ...LOW_LEFT } },
+    {
+      t: 0.46,
+      pose: {
+        handR: [-0.22, 0.8, -0.1],
+        handL: [0.36, 0.58, 0.02],
+        palmL: [-0.3, -0.9, 0.2],
+        fingersL: [0, -0.4, 0.9],
+        travel: [0.26, 0.14],
+        footL: [0.66, 0.086, 0.3],
+      },
+    },
+    { t: 0.6, pose: { ...LOW_LEFT, hipsRot: [12, 4, 0], travel: [0.37, 0.2], footL: [0.66, 0.086, 0.3], footR: [0.16, 0.15, 0.13] } },
+    { t: 0.7, pose: { travel: [0.4, 0.22], footR: [0.26, 0.086, 0.12] } },
+    { t: 0.95, pose: { ...LOW_LEFT, travel: [0.42, 0.24], footL: [0.66, 0.086, 0.3], footR: [0.26, 0.086, 0.12] } },
   ],
   ball: [
     [0, 'R'],
@@ -588,13 +664,14 @@ const dunk: MoveDef = {
     {
       t: 0.2,
       pose: {
-        // Two-foot plant and load: ball swings down to the knees.
+        // Two-foot plant and load (the body has come over the right foot): ball down to the knees.
         hips: [0, 0.7, -0.02],
         hipsRot: [22, 0, 0],
         spine: [16, 0, 0],
         head: [-14, 0, 0],
-        footR: [-0.16, 0.086, 0.06],
-        footL: [0.16, 0.086, 0.02],
+        travel: [0, 0.19],
+        footR: [-0.14, 0.086, 0.25],
+        footL: [0.16, 0.086, 0.21],
         toeL: flat,
         handR: [-0.13, 0.85, 0.32],
         handL: [0.13, 0.85, 0.32],
@@ -608,8 +685,8 @@ const dunk: MoveDef = {
         hipsRot: [0, 0, 0],
         spine: [-4, 0, 0],
         head: [-20, 0, 0],
-        footR: [-0.15, 0.24, -0.04],
-        footL: [0.15, 0.22, -0.06],
+        footR: [-0.14, 0.24, 0.21],
+        footL: [0.16, 0.22, 0.18],
         toeR: pointed,
         toeL: pointed,
         handR: [-0.12, 2.05, 0.18],
@@ -625,8 +702,9 @@ const dunk: MoveDef = {
         hips: [0, 1.62, 0.06],
         spine: [-12, 0, 0],
         head: [-16, 0, 0],
-        footR: [-0.16, 0.86, -0.18],
-        footL: [0.16, 0.9, -0.22],
+        travel: [0, 0.38],
+        footR: [-0.16, 0.86, 0.2],
+        footL: [0.16, 0.9, 0.16],
         kneeR: [0, 0.2, 1],
         kneeL: [0, 0.2, 1],
         handR: [-0.13, 2.5, -0.12],
@@ -646,8 +724,9 @@ const dunk: MoveDef = {
         hips: [0, 1.6, 0.12],
         spine: [12, 0, 0],
         head: [-4, 0, 0],
-        footR: [-0.16, 0.82, -0.2],
-        footL: [0.16, 0.84, -0.24],
+        travel: [0, 0.48],
+        footR: [-0.16, 0.82, 0.28],
+        footL: [0.16, 0.84, 0.24],
         handR: [-0.13, 2.36, 0.56],
         palmR: [0.6, -0.6, 0.4],
         fingersR: [0, -0.5, 1],
@@ -664,8 +743,9 @@ const dunk: MoveDef = {
         // Hang on the rim for a beat.
         hips: [0, 1.46, 0.1],
         spine: [2, 0, 0],
-        footR: [-0.15, 0.56, 0.0],
-        footL: [0.15, 0.58, -0.05],
+        travel: [0, 0.53],
+        footR: [-0.15, 0.56, 0.53],
+        footL: [0.15, 0.58, 0.48],
         kneeR: [0, 0, 1],
         kneeL: [0, 0, 1],
         handR: [-0.17, 2.52, 0.48],
@@ -678,15 +758,16 @@ const dunk: MoveDef = {
         curlL: 0.85,
       },
     },
-    { t: 0.9, pose: { hips: [0, 1.38, 0.08], footR: [-0.15, 0.48, 0.0], footL: [0.15, 0.5, -0.05], handR: [-0.17, 2.46, 0.46], handL: [0.17, 2.46, 0.46] } },
+    { t: 0.9, pose: { hips: [0, 1.38, 0.08], travel: [0, 0.56], footR: [-0.15, 0.48, 0.56], footL: [0.15, 0.5, 0.51], handR: [-0.17, 2.46, 0.46], handL: [0.17, 2.46, 0.46] } },
     {
       t: 1.1,
       pose: {
         hips: [0, 0.8, 0.02],
         hipsRot: [12, 0, 0],
         spine: [8, 0, 0],
-        footR: [-0.16, 0.086, 0.04],
-        footL: [0.16, 0.086, -0.02],
+        travel: [0, 0.58],
+        footR: [-0.16, 0.086, 0.62],
+        footL: [0.16, 0.086, 0.56],
         toeR: flat,
         toeL: flat,
         handR: [-0.26, 1.3, 0.2],
@@ -701,7 +782,7 @@ const dunk: MoveDef = {
         curlL: 0.3,
       },
     },
-    { t: 1.45, pose: { ...STAND } },
+    { t: 1.45, pose: { ...STAND, hips: [0, 0.9, -0.05], footR: [-0.16, 0.086, 0.62], footL: [0.16, 0.086, 0.56] } },
   ],
   ball: [
     [0, 'both'],
@@ -731,6 +812,7 @@ export function mirrorPose(p: Partial<Pose>): Partial<Pose> {
   vecs('footR', 'footL');
   vecs('kneeR', 'kneeL');
   vecs('toeR', 'toeL');
+  if (p.travel) o.travel = [-p.travel[0], p.travel[1]];
   if (p.curlR !== undefined) o.curlL = p.curlR;
   if (p.curlL !== undefined) o.curlR = p.curlL;
   return o;
@@ -769,5 +851,3 @@ export function endHand(m: MoveName): 1 | -1 {
   const last = MOVE_CLIPS[m].ball[MOVE_CLIPS[m].ball.length - 1][1];
   return last === 'L' ? -1 : 1;
 }
-/** Mirrored moves step the other way. */
-export const isMirrored = (m: MoveName) => m.endsWith('L');

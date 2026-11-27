@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { FixedStepper, STEP_SEC } from '../physics/world';
 import type { Avatar } from './avatars';
-import { MOVE_LABEL, MOVE_TIMING, attackHoop, launchVelocity, movePath, type BallBody, type Match, type SimPlayer } from './engine';
+import { MOVE_LABEL, MOVE_TIMING, attackHoop, launchVelocity, movePlan, movePos, type BallBody, type Match, type SimPlayer } from './engine';
 import { DRIBBLE_MOVES, dribbleFor, endHand, isDribbleMove, type DribbleMove, type MoveName } from './moves/clips';
 
 export type DemoDeps = {
@@ -120,7 +120,7 @@ export function createDemo(d: DemoDeps) {
     const x = hoop.x - dir * dist * 0.94;
     const z = dist * 0.34;
     const facing = Math.atan2(hoop.x - x, hoop.z - z);
-    const path = movePath(move, x, z, hoop, base.def.heightM);
+    const plan = movePlan(move, x, z, hoop, base.def.heightM);
     const sim: SimPlayer = {
       ...base,
       x,
@@ -135,9 +135,7 @@ export function createDemo(d: DemoDeps) {
       stance: false,
       hand: isDribbleMove(move) ? hand : 1,
       stunT: 0,
-      moveFrom: { x, z },
-      moveTo: path.to,
-      moveWin: path.win,
+      movePlan: plan,
     };
     running = { move, pid, sim, t: 0, launched: false };
     setHidden(true, pid);
@@ -247,11 +245,10 @@ export function createDemo(d: DemoDeps) {
     }
     s.actionT = Math.min(r.t, timing.dur);
     if (r.t > timing.dur) s.action = 'none';
-    // Carried along the move's path.
-    const [t0, t1] = s.moveWin;
-    const k = THREE.MathUtils.smoothstep(s.actionT, t0, t1);
-    s.x = s.moveFrom.x + (s.moveTo.x - s.moveFrom.x) * k;
-    s.z = s.moveFrom.z + (s.moveTo.z - s.moveFrom.z) * k;
+    // Carried along the move's own travel.
+    const at = movePos(s.movePlan, r.move, s.actionT);
+    s.x = at.x;
+    s.z = at.z;
     s.facing = Math.atan2(hoop.x - s.x, hoop.z - s.z);
     const avatar = d.avatars[r.pid];
     avatar.update(s, r.t > end - 1e-6 && !loop ? 0 : sdt, false);

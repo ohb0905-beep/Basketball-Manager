@@ -8,6 +8,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { loadAvatarAssets } from '../avatars';
 import { HandAnchor } from './ballAnchor';
 import { MOVE_CLIPS, type MoveName } from './clips';
+import { PoseTrack } from './keys';
 import { Rig, bakeClip } from './rig';
 
 const qs = new URLSearchParams(location.search);
@@ -33,9 +34,10 @@ const assets = await loadAvatarAssets();
 const rig = new Rig(assets.template);
 const def = MOVE_CLIPS[moveName];
 const clip = bakeClip(rig, moveName, def.keys);
+const track = new PoseTrack(def.keys);
 const times = qs.get('t') ? qs.get('t')!.split(',').map(Number) : def.keys.map((k) => k.t);
 
-type Fig = { root: THREE.Group; mixer: THREE.AnimationMixer; anchor: HandAnchor; ball: THREE.Mesh };
+type Fig = { root: THREE.Group; mixer: THREE.AnimationMixer; anchor: HandAnchor; ball: THREE.Mesh; x: number };
 const ballGeo = new THREE.SphereGeometry(0.12, 24, 12);
 const ballMat = new THREE.MeshStandardMaterial({ color: 0xd2601f, roughness: 0.6 });
 const facing = view === 'side' ? Math.PI / 2 : view === 'front' ? 0 : view === 'back' ? Math.PI : Math.PI / 4;
@@ -58,11 +60,14 @@ function figure(x: number): Fig {
   mixer.clipAction(clip).play();
   const ball = new THREE.Mesh(ballGeo, ballMat);
   scene.add(ball);
-  return { root, mixer, anchor, ball };
+  return { root, mixer, anchor, ball, x };
 }
 
 function pose(f: Fig, t: number) {
   f.mixer.setTime(Math.min(t, clip.duration - 1e-3)); // the action loops: t = duration would wrap to 0
+  // The move's own travel, in the figure's facing.
+  const [l, fw] = track.travel(Math.min(t, clip.duration));
+  f.root.position.set(f.x + Math.cos(facing) * l + Math.sin(facing) * fw, 0, -Math.sin(facing) * l + Math.cos(facing) * fw);
   f.root.updateMatrixWorld(true);
   const p = f.anchor.track(def.ball, t);
   f.ball.visible = !!p;

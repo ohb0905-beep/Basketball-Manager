@@ -4,7 +4,8 @@
 // engine holds it in hands, carries passes kinematically and launches shots with a real
 // velocity, then reads where it goes.
 import { COURT, HOOP, hoopCenter } from '../court/spec';
-import { MOVE_CLIPS, DRIBBLE_MOVES, dribbleFor, endHand, isDribbleMove, isMirrored, type MoveName } from './moves/clips';
+import { MOVE_CLIPS, DRIBBLE_MOVES, dribbleFor, endHand, isDribbleMove, type MoveName } from './moves/clips';
+import { PoseTrack } from './moves/keys';
 import type { PlayerDef, TeamDef } from './roster';
 
 /** Timing of each hand-keyed move, read from its keys: total length and ball release. */
@@ -29,38 +30,51 @@ export const MOVE_LABEL: Record<MoveName, string> = {
   behindBackL: '왼손 비하인드 더 백',
 };
 
+/** Each move's keys compiled once, for its travel and air time. */
+const TRACKS = Object.fromEntries(Object.entries(MOVE_CLIPS).map(([n, d]) => [n, new PoseTrack(d.keys)])) as Record<MoveName, PoseTrack>;
+/** The jump each move releases the ball from (null for moves that stay on the floor). */
+const AIR = Object.fromEntries(
+  Object.entries(TRACKS).map(([n, t]) => {
+    const release = MOVE_CLIPS[n as MoveName].ball.find(([, h]) => h === 'free')?.[0];
+    return [n, release === undefined ? null : t.airWindow(release)];
+  }),
+) as Record<MoveName, [number, number] | null>;
+
 /**
- * Where a player travels during a move (the clips are authored in place) and over which
- * part of the move. Shots go towards the hoop (layup and dunk right up to it), a fadeaway
- * drifts back, dribble moves step to the player's left.
+ * Where a player travels during a move. The clips carry their own travel (with the feet
+ * planted on it), measured along the line to the hoop at the start of the move. Layups and
+ * dunks also have to reach the rim by the release from wherever they started: the
+ * difference is made up in the air, where it cannot slide a foot.
  */
-export function movePath(move: MoveName, x: number, z: number, hoop: V3, heightM: number): { to: { x: number; z: number }; win: [number, number] } {
+export type MovePlan = { from: { x: number; z: number }; ux: number; uz: number; scale: number; extra: number; win: [number, number] };
+
+export function movePlan(move: MoveName, x: number, z: number, hoop: V3, heightM: number): MovePlan {
   const dist = Math.hypot(hoop.x - x, hoop.z - z);
   const ux = (hoop.x - x) / (dist || 1);
   const uz = (hoop.z - z) / (dist || 1);
-  const lx = uz; // the player's left when facing the hoop
-  const lz = -ux;
   const scale = heightM / 1.81;
-  const at = (fwd: number, left: number) => ({ x: x + ux * fwd + lx * left, z: z + uz * fwd + lz * left });
-  const release = MOVE_TIMING[move].release;
-  const side = isMirrored(move) ? -1 : 1; // mirrored dribble moves step to the right
-  switch (move.replace(/L$/, '')) {
-    case 'dunk':
-    case 'layup':
-      return { to: at(Math.max(0, dist - (move === 'dunk' ? 0.56 : 0.6) * scale), 0), win: [0, release] };
-    case 'floater':
-      return { to: at(0.8, 0), win: [0, 0.8] };
-    case 'fadeaway':
-      return { to: at(-0.75, 0), win: [0.35, 1.0] };
-    case 'crossover':
-      return { to: at(0.4, 0.7 * side), win: [0.25, 0.8] };
-    case 'betweenLegs':
-      return { to: at(0.3, 0.3 * side), win: [0.1, 0.7] };
-    case 'behindBack':
-      return { to: at(0.3, 0.6 * side), win: [0.2, 0.9] };
-    default:
-      return { to: at(0.12, 0), win: [0.4, 0.95] };
+  const plan: MovePlan = { from: { x, z }, ux, uz, scale, extra: 0, win: [0, 1] };
+  const air = AIR[move];
+  if ((move === 'layup' || move === 'dunk') && air) {
+    // At the rim for the release (the slam); the clip's own drift then carries on under it.
+    const end = MOVE_TIMING[move].release;
+    const stop = (move === 'dunk' ? 0.56 : 0.5) * scale;
+    const clip = TRACKS[move].travel(end)[1] * scale;
+    plan.extra = Math.max(-0.8 * clip, dist - stop - clip);
+    plan.win = [air[0], end];
   }
+  return plan;
+}
+
+/** Where the player is at time t of a move. */
+export function movePos(plan: MovePlan, move: MoveName, t: number): { x: number; z: number } {
+  const [l, f] = TRACKS[move].travel(t);
+  const fwd = f * plan.scale + plan.extra * smooth01((t - plan.win[0]) / (plan.win[1] - plan.win[0]));
+  const left = l * plan.scale;
+  // The player's left when facing the hoop.
+  const lx = plan.uz;
+  const lz = -plan.ux;
+  return { x: plan.from.x + plan.ux * fwd + lx * left, z: plan.from.z + plan.uz * fwd + lz * left };
 }
 
 export type V3 = { x: number; y: number; z: number };
@@ -96,9 +110,8 @@ export type SimPlayer = {
   /** The hand-keyed move being played (action 'move'); moveSeq changes on every new move. */
   move: MoveName | null;
   moveSeq: number;
-  moveFrom: { x: number; z: number };
-  moveTo: { x: number; z: number };
-  moveWin: [number, number];
+  /** How the current move travels (see movePlan). */
+  movePlan: MovePlan;
   /** Dribbling hand: 1 right, -1 left. */
   hand: 1 | -1;
   /** Seconds a beaten defender is still recovering. */
@@ -232,9 +245,7 @@ export class Match {
           actionT: 0,
           move: null,
           moveSeq: 0,
-          moveFrom: { x: 0, z: 0 },
-          moveTo: { x: 0, z: 0 },
-          moveWin: [0, 1],
+          movePlan: { from: { x: 0, z: 0 }, ux: 0, uz: 1, scale: 1, extra: 0, win: [0, 1] },
           hand: 1,
           stunT: 0,
           stance: false,
@@ -502,8 +513,7 @@ export class Match {
   }
 
   private dribbleMove(h: SimPlayer, move: MoveName) {
-    const { to, win } = movePath(move, h.x, h.z, attackHoop(h.team), h.def.heightM);
-    this.startMove(h, move, to, win);
+    this.startMove(h, move, movePlan(move, h.x, h.z, attackHoop(h.team), h.def.heightM));
     this.afterDribble = true;
     // The on-ball defender may bite and lose a step.
     const d = this.players[(1 - h.team) * 5 + h.slot];
@@ -515,14 +525,13 @@ export class Match {
     this.log(`${h.def.name}의 ${MOVE_LABEL[move]}${beat}`, h.team);
   }
 
-  private startMove(h: SimPlayer, move: MoveName, to: { x: number; z: number }, win: [number, number]) {
+  private startMove(h: SimPlayer, move: MoveName, plan: MovePlan) {
     h.action = 'move';
     h.move = move;
     h.moveSeq++;
     h.actionT = 0;
-    h.moveFrom = { x: h.x, z: h.z };
-    h.moveTo = to;
-    h.moveWin = win;
+    h.movePlan = plan;
+    const to = movePos(plan, move, MOVE_TIMING[move].dur);
     h.vx = h.vz = 0;
     h.tx = to.x;
     h.tz = to.z;
@@ -602,12 +611,10 @@ export class Match {
     else if (move === 'fadeaway') chance = Math.min(0.6, chance + 0.05);
     else if (move === 'layup') chance = Math.max(0.35, chance);
 
-    // Where the shooter travels during the move (the clips are authored in place).
     const timing = MOVE_TIMING[move];
     const ux = (hoop.x - h.x) / (dist || 1);
     const uz = (hoop.z - h.z) / (dist || 1);
-    const path = movePath(move, h.x, h.z, hoop, h.def.heightM);
-    this.startMove(h, move, path.to, path.win);
+    this.startMove(h, move, movePlan(move, h.x, h.z, hoop, h.def.heightM));
     this.phase = 'shot';
     this.phaseT = 0;
     this.driving = false;
@@ -942,11 +949,10 @@ export class Match {
       if (p.action === 'catch' && p.actionT > 0.3) p.action = 'none';
       if (p.action === 'jump' && p.actionT > 0.8) p.action = 'none';
       if (p.action === 'move') {
-        // Carried along the move's path; the clip does the rest.
-        const [t0, t1] = p.moveWin;
-        const k = smooth01((p.actionT - t0) / (t1 - t0));
-        p.x = p.moveFrom.x + (p.moveTo.x - p.moveFrom.x) * k;
-        p.z = p.moveFrom.z + (p.moveTo.z - p.moveFrom.z) * k;
+        // Carried along the move's own travel; the clip does the rest.
+        const at = movePos(p.movePlan, p.move!, Math.min(p.actionT, MOVE_TIMING[p.move!].dur));
+        p.x = at.x;
+        p.z = at.z;
         p.vx = p.vz = 0;
         const hoop = attackHoop(p.team);
         p.facing = turnTo(p.facing, Math.atan2(hoop.x - p.x, hoop.z - p.z), dt * 10);

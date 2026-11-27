@@ -6,40 +6,10 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 
-export type Vec = [number, number, number];
+import { PoseTrack, type Key, type Pose, type Vec } from './keys';
 
-export type Pose = {
-  /** Pelvis bone position. Standing: [0, 0.95, -0.04]. */
-  hips: Vec;
-  /** Degrees: pitch (forward lean +), yaw (turn to the character's left +), roll. */
-  hipsRot?: Vec;
-  /** Degrees over spine_01..03 on top of the hips: pitch (forward +), yaw, roll. */
-  spine?: Vec;
-  /** Degrees: pitch (look down +), yaw (left +). */
-  head?: Vec;
-  handR: Vec;
-  handL: Vec;
-  /** Direction the elbow points (IK pole). Default: down and back. */
-  elbowR?: Vec;
-  elbowL?: Vec;
-  /** Direction the fingers point. Default: along the forearm. */
-  fingersR?: Vec;
-  fingersL?: Vec;
-  /** Palm normal. Default: facing the body's midline. */
-  palmR?: Vec;
-  palmL?: Vec;
-  /** 0 = flat hand, 1 = fist. Default 0.25 (relaxed). */
-  curlR?: number;
-  curlL?: number;
-  /** Ankle positions (foot bone). Standing: [-0.11, 0.086, -0.09] for the right. */
-  footR: Vec;
-  footL: Vec;
-  kneeR?: Vec;
-  kneeL?: Vec;
-  /** Direction from ankle to ball of the foot. Default: forward and down to the floor. */
-  toeR?: Vec;
-  toeL?: Vec;
-};
+export type { Key, Pose, Vec } from './keys';
+export { fillKeys, poseAt, PoseTrack } from './keys';
 
 const v = (a: Vec) => new THREE.Vector3(a[0], a[1], a[2]);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -209,10 +179,12 @@ export class Rig {
       this.curl(s, (R ? pose.curlR : pose.curlL) ?? 0.25);
     }
 
-    // Legs.
+    // Legs. Feet are keyed on the floor frame where the move started; the character has
+    // travelled since, so the targets in character space are the feet minus the travel.
+    const [tx, tz] = pose.travel ?? [0, 0];
     for (const s of ['r', 'l'] as const) {
       const R = s === 'r';
-      const target = v(R ? pose.footR : pose.footL);
+      const target = v(R ? pose.footR : pose.footL).add(new THREE.Vector3(-tx, 0, -tz));
       const knee = (R ? pose.kneeR : pose.kneeL) ?? [0, 0, 1];
       this.limb(`thigh_${s}`, `calf_${s}`, `foot_${s}`, target, v(knee));
       const toe = (R ? pose.toeR : pose.toeL) ?? [0, -0.55, 1];
@@ -226,69 +198,9 @@ export class Rig {
 
 // ---- keyframes -> clip ----------------------------------------------------------------
 
-/** A key lists only what changes; later keys inherit the rest from earlier ones. */
-export type Key = { t: number; pose: Partial<Pose> };
-type FullKey = { t: number; pose: Pose };
-
-type Num = number | Vec | undefined;
-function lerpField(a: Num, b: Num, k: number): Num {
-  if (a === undefined || b === undefined) return k < 0.5 ? a : b;
-  if (typeof a === 'number') return a + ((b as number) - a) * k;
-  const bb = b as Vec;
-  return [a[0] + (bb[0] - a[0]) * k, a[1] + (bb[1] - a[1]) * k, a[2] + (bb[2] - a[2]) * k];
-}
-/** Catmull-Rom through p0..p3 for one field (vectors component-wise). */
-function crField(p0: Num, p1: Num, p2: Num, p3: Num, k: number): Num {
-  if (p1 === undefined || p2 === undefined) return lerpField(p1, p2, k);
-  const a = p0 ?? p1;
-  const d = p3 ?? p2;
-  const cr = (x0: number, x1: number, x2: number, x3: number) => {
-    const k2 = k * k;
-    const k3 = k2 * k;
-    return 0.5 * (2 * x1 + (-x0 + x2) * k + (2 * x0 - 5 * x1 + 4 * x2 - x3) * k2 + (-x0 + 3 * x1 - 3 * x2 + x3) * k3);
-  };
-  if (typeof p1 === 'number') return cr(a as number, p1, p2 as number, d as number);
-  const A = a as Vec;
-  const B = p1 as Vec;
-  const C = p2 as Vec;
-  const D = d as Vec;
-  return [cr(A[0], B[0], C[0], D[0]), cr(A[1], B[1], C[1], D[1]), cr(A[2], B[2], C[2], D[2])];
-}
-
-/** Pose at time t: smooth (Catmull-Rom) through the keys. Missing fields fall back to the previous key's. */
-export function poseAt(keys: FullKey[], t: number): Pose {
-  let i = 0;
-  while (i < keys.length - 2 && keys[i + 1].t <= t) i++;
-  const k1 = keys[i];
-  const k2 = keys[Math.min(i + 1, keys.length - 1)];
-  const k0 = keys[Math.max(i - 1, 0)];
-  const k3 = keys[Math.min(i + 2, keys.length - 1)];
-  const span = k2.t - k1.t || 1;
-  const k = THREE.MathUtils.clamp((t - k1.t) / span, 0, 1);
-  const out: Record<string, Num> = {};
-  const fields = new Set([...Object.keys(k1.pose), ...Object.keys(k2.pose)]);
-  for (const f of fields) {
-    const g = (key: FullKey) => (key.pose as Record<string, Num>)[f];
-    out[f] = crField(g(k0), g(k1) ?? g(k0), g(k2) ?? g(k1), g(k3), k);
-  }
-  return out as unknown as Pose;
-}
-
-/** Fill every key with the fields of the key before it, so each key is a full pose. */
-export function fillKeys(keys: Key[]): FullKey[] {
-  const out: FullKey[] = [];
-  let prev: Pose | null = null;
-  for (const k of keys) {
-    const pose = { ...(prev ?? {}), ...k.pose } as Pose;
-    out.push({ t: k.t, pose });
-    prev = pose;
-  }
-  return out;
-}
-
 export function bakeClip(rig: Rig, name: string, rawKeys: Key[], fps = 30): THREE.AnimationClip {
-  const keys = fillKeys(rawKeys);
-  const dur = keys[keys.length - 1].t;
+  const track = new PoseTrack(rawKeys);
+  const dur = track.dur;
   const n = Math.max(2, Math.round(dur * fps) + 1);
   const names = Object.keys(rig.bones);
   const times = new Float32Array(n);
@@ -298,7 +210,7 @@ export function bakeClip(rig: Rig, name: string, rawKeys: Key[], fps = 30): THRE
   for (let i = 0; i < n; i++) {
     const t = (i / (n - 1)) * dur;
     times[i] = t;
-    rig.solve(poseAt(keys, t));
+    rig.solve(track.at(t));
     for (const b of names) {
       const q = rig.bones[b].quaternion.clone();
       if (prevQ[b] && prevQ[b].dot(q) < 0) q.set(-q.x, -q.y, -q.z, -q.w); // keep tracks continuous
