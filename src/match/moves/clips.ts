@@ -709,9 +709,65 @@ const dunk: MoveDef = {
   ],
 };
 
-export const MOVE_CLIPS = { jumper, fadeaway, floater, layup, dunk, crossover, betweenLegs, behindBack } as const;
+// ---- Mirroring: left-handed versions of the dribble moves ------------------------------------
+type V = [number, number, number];
+const flipX = (v: V): V => [-v[0], v[1], v[2]];
+const flipRot = (v: V): V => [v[0], -v[1], -v[2]]; // pitch stays; yaw and roll reverse
+/** The same pose reflected across the character's midline (left and right swapped). */
+export function mirrorPose(p: Partial<Pose>): Partial<Pose> {
+  const o: Partial<Pose> = {};
+  const vecs = (r: keyof Pose, l: keyof Pose) => {
+    if (p[r] !== undefined) (o as Record<string, unknown>)[l] = flipX(p[r] as V);
+    if (p[l] !== undefined) (o as Record<string, unknown>)[r] = flipX(p[l] as V);
+  };
+  if (p.hips) o.hips = flipX(p.hips);
+  if (p.hipsRot) o.hipsRot = flipRot(p.hipsRot);
+  if (p.spine) o.spine = flipRot(p.spine);
+  if (p.head) o.head = flipRot(p.head);
+  vecs('handR', 'handL');
+  vecs('elbowR', 'elbowL');
+  vecs('fingersR', 'fingersL');
+  vecs('palmR', 'palmL');
+  vecs('footR', 'footL');
+  vecs('kneeR', 'kneeL');
+  vecs('toeR', 'toeL');
+  if (p.curlR !== undefined) o.curlL = p.curlR;
+  if (p.curlL !== undefined) o.curlR = p.curlL;
+  return o;
+}
+function mirrorHold(h: BallHold): BallHold {
+  if (Array.isArray(h)) return flipX(h);
+  return h === 'R' ? 'L' : h === 'L' ? 'R' : h;
+}
+export function mirrorMove(m: MoveDef): MoveDef {
+  return { keys: m.keys.map((k) => ({ t: k.t, pose: mirrorPose(k.pose) })), ball: m.ball.map(([t, h]) => [t, mirrorHold(h)]) };
+}
 
+export const MOVE_CLIPS = {
+  jumper,
+  fadeaway,
+  floater,
+  layup,
+  dunk,
+  crossover,
+  betweenLegs,
+  behindBack,
+  crossoverL: mirrorMove(crossover),
+  betweenLegsL: mirrorMove(betweenLegs),
+  behindBackL: mirrorMove(behindBack),
+} as const;
+export type MoveName = keyof typeof MOVE_CLIPS;
+
+/** Dribble moves as authored (right hand to left); each has a mirrored "...L" twin. */
 export const DRIBBLE_MOVES = ['crossover', 'betweenLegs', 'behindBack'] as const;
 export type DribbleMove = (typeof DRIBBLE_MOVES)[number];
-export const isDribbleMove = (m: string): m is DribbleMove => (DRIBBLE_MOVES as readonly string[]).includes(m);
-export type MoveName = keyof typeof MOVE_CLIPS;
+export const isDribbleMove = (m: string): boolean => (DRIBBLE_MOVES as readonly string[]).includes(m.replace(/L$/, ''));
+/** The version of a dribble move that starts in the given hand (1 right, -1 left). */
+export const dribbleFor = (m: DribbleMove, hand: 1 | -1): MoveName => (hand > 0 ? m : (`${m}L` as MoveName));
+/** Which hand holds the ball at the end of a move (1 right, -1 left). */
+export function endHand(m: MoveName): 1 | -1 {
+  const last = MOVE_CLIPS[m].ball[MOVE_CLIPS[m].ball.length - 1][1];
+  return last === 'L' ? -1 : 1;
+}
+/** Mirrored moves step the other way. */
+export const isMirrored = (m: MoveName) => m.endsWith('L');

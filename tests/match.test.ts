@@ -1,6 +1,7 @@
 import { HOOP } from '../src/court/spec';
 import { Match, attackHoop, isThree, launchVelocity, type BallBody, type V3 } from '../src/match/engine';
 import { AWAY, HOME } from '../src/match/roster';
+import { MOVE_CLIPS, dribbleFor, endHand } from '../src/match/moves/clips';
 
 /** Ballistic ball with a floor bounce; no rim, so aimed misses always miss. */
 function simpleBall(): BallBody {
@@ -74,4 +75,20 @@ test('a full game runs, both teams score and the clock reaches the end', () => {
   const reb = m.players.reduce((s, p) => s + p.stats.reb, 0);
   expect(fga).toBeGreaterThan(30);
   expect(reb).toBeGreaterThan(5);
+});
+
+test('left-hand dribble moves mirror the right-hand ones', () => {
+  const r = MOVE_CLIPS.crossover;
+  const l = MOVE_CLIPS.crossoverL;
+  // Starts in the left hand, ends in the right, bounces on the other side of the body.
+  expect(l.ball[0][1]).toBe('L');
+  expect(endHand('crossover')).toBe(-1);
+  expect(endHand('crossoverL')).toBe(1);
+  const bounceR = r.ball.find(([, h]) => Array.isArray(h))![1] as number[];
+  const bounceL = l.ball.find(([, h]) => Array.isArray(h))![1] as number[];
+  expect(bounceL[0]).toBeCloseTo(-bounceR[0]);
+  // Right hand position of the mirror = left hand of the original, x flipped.
+  expect(l.keys[0].pose.handR![0]).toBeCloseTo(-r.keys[0].pose.handL![0]);
+  expect(dribbleFor('crossover', -1)).toBe('crossoverL');
+  expect(dribbleFor('crossover', 1)).toBe('crossover');
 });

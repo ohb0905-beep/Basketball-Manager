@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { FixedStepper, STEP_SEC } from '../physics/world';
 import type { Avatar } from './avatars';
 import { MOVE_LABEL, MOVE_TIMING, attackHoop, launchVelocity, movePath, type BallBody, type Match, type SimPlayer } from './engine';
-import { DRIBBLE_MOVES, isDribbleMove, type MoveName } from './moves/clips';
+import { DRIBBLE_MOVES, dribbleFor, endHand, isDribbleMove, type DribbleMove, type MoveName } from './moves/clips';
 
 export type DemoDeps = {
   match: Match;
@@ -20,7 +20,7 @@ export type DemoDeps = {
 type View = 'side' | 'front' | 'back' | 'high';
 const SHOTS: MoveName[] = ['jumper', 'fadeaway', 'floater', 'layup', 'dunk'];
 /** Distance from the rim where each move starts. */
-const START_DIST: Record<MoveName, number> = {
+const START_DIST: Record<string, number> = {
   jumper: 6.2,
   fadeaway: 4.8,
   floater: 4.1,
@@ -61,6 +61,7 @@ export function createDemo(d: DemoDeps) {
     <div class="grid">${SHOTS.map((m) => `<button data-move="${m}">${MOVE_LABEL[m]}</button>`).join('')}</div>
     <div class="lbl">드리블</div>
     <div class="grid">${DRIBBLE_MOVES.map((m) => `<button data-move="${m}">${MOVE_LABEL[m]}</button>`).join('')}</div>
+    <div class="row" style="margin-top:4px"><button data-hand="1" class="on">오른손 시작</button><button data-hand="-1">왼손 시작</button></div>
     <div class="lbl">속도</div>
     <div class="row">${[0.1, 0.25, 0.5, 1].map((s) => `<button data-dspeed="${s}" class="${s === 0.5 ? 'on' : ''}">${s}x</button>`).join('')}</div>
     <div class="lbl">카메라</div>
@@ -84,6 +85,8 @@ export function createDemo(d: DemoDeps) {
     launched: boolean;
   } | null = null;
   let speed = 0.5;
+  let hand: 1 | -1 = 1;
+  let lastPick: MoveName = 'jumper';
   let view: View = 'side';
   let loop = true;
   let seq = -1000;
@@ -105,12 +108,15 @@ export function createDemo(d: DemoDeps) {
     });
   }
 
-  function start(move: MoveName) {
+  function start(pick: MoveName) {
+    lastPick = pick;
+    // Dribble moves: the version that starts in the chosen hand.
+    const move = isDribbleMove(pick) ? dribbleFor(pick as DribbleMove, hand) : pick;
     const pid = Number(q<HTMLSelectElement>('#dmPlayer').value);
     const base = players[pid];
     const hoop = attackHoop(base.team);
     const dir = hoop.x > 0 ? 1 : -1;
-    const dist = START_DIST[move];
+    const dist = START_DIST[pick];
     const x = hoop.x - dir * dist * 0.94;
     const z = dist * 0.34;
     const facing = Math.atan2(hoop.x - x, hoop.z - z);
@@ -127,7 +133,7 @@ export function createDemo(d: DemoDeps) {
       moveSeq: --seq,
       actionT: 0,
       stance: false,
-      hand: 1,
+      hand: isDribbleMove(move) ? hand : 1,
       stunT: 0,
       moveFrom: { x, z },
       moveTo: path.to,
@@ -135,7 +141,7 @@ export function createDemo(d: DemoDeps) {
     };
     running = { move, pid, sim, t: 0, launched: false };
     setHidden(true, pid);
-    panel.querySelectorAll<HTMLButtonElement>('[data-move]').forEach((b) => b.classList.toggle('on', b.dataset.move === move));
+    panel.querySelectorAll<HTMLButtonElement>('[data-move]').forEach((b) => b.classList.toggle('on', b.dataset.move === pick));
     cap.innerHTML = `${base.def.name} — ${MOVE_LABEL[move]}<span class="sub">${speed}x</span>`;
     cap.style.display = 'block';
     snapCam = true;
@@ -184,8 +190,15 @@ export function createDemo(d: DemoDeps) {
     loop = !loop;
     q('#dmLoop').classList.toggle('on', loop);
   });
-  q('#dmReplay').addEventListener('click', () => running && start(running.move));
-  q('#dmPlayer').addEventListener('change', () => running && start(running.move));
+  panel.querySelectorAll<HTMLButtonElement>('[data-hand]').forEach((b) =>
+    b.addEventListener('click', () => {
+      hand = Number(b.dataset.hand) as 1 | -1;
+      panel.querySelectorAll('[data-hand]').forEach((x) => x.classList.toggle('on', x === b));
+      if (running && isDribbleMove(lastPick)) start(lastPick);
+    }),
+  );
+  q('#dmReplay').addEventListener('click', () => running && start(lastPick));
+  q('#dmPlayer').addEventListener('change', () => running && start(lastPick));
   q('#dmExit').addEventListener('click', hide);
 
   function updateCamera(dt: number, s: SimPlayer, hoop: { x: number; y: number; z: number }) {
@@ -227,7 +240,7 @@ export function createDemo(d: DemoDeps) {
     const end = timing.dur + (SHOTS.includes(r.move) ? 1.4 : 0.5);
     if (r.t > end) {
       if (loop) {
-        start(r.move);
+        start(lastPick);
         return;
       }
       r.t = end;
@@ -259,8 +272,8 @@ export function createDemo(d: DemoDeps) {
         d.ball.launch(p, launchVelocity(p, hoop, T));
       }
     } else if (!a && isDribbleMove(r.move)) {
-      // After a dribble move: keep the ball in the left hand's dribble.
-      const hold = avatar.handBall('l');
+      // After a dribble move: the ball stays in the hand it ended in.
+      const hold = avatar.handBall(endHand(r.move) > 0 ? 'r' : 'l');
       if (hold) d.ball.hold(hold);
     }
     if (r.launched) stepper.advance(sdt, d.stepPhysics);

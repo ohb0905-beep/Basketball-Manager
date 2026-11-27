@@ -4,7 +4,7 @@
 // engine holds it in hands, carries passes kinematically and launches shots with a real
 // velocity, then reads where it goes.
 import { COURT, HOOP, hoopCenter } from '../court/spec';
-import { MOVE_CLIPS, DRIBBLE_MOVES, isDribbleMove, type MoveName } from './moves/clips';
+import { MOVE_CLIPS, DRIBBLE_MOVES, dribbleFor, endHand, isDribbleMove, isMirrored, type MoveName } from './moves/clips';
 import type { PlayerDef, TeamDef } from './roster';
 
 /** Timing of each hand-keyed move, read from its keys: total length and ball release. */
@@ -24,6 +24,9 @@ export const MOVE_LABEL: Record<MoveName, string> = {
   crossover: '크로스오버',
   betweenLegs: '비트윈 더 레그',
   behindBack: '비하인드 더 백',
+  crossoverL: '왼손 크로스오버',
+  betweenLegsL: '왼손 비트윈 더 레그',
+  behindBackL: '왼손 비하인드 더 백',
 };
 
 /**
@@ -40,7 +43,8 @@ export function movePath(move: MoveName, x: number, z: number, hoop: V3, heightM
   const scale = heightM / 1.81;
   const at = (fwd: number, left: number) => ({ x: x + ux * fwd + lx * left, z: z + uz * fwd + lz * left });
   const release = MOVE_TIMING[move].release;
-  switch (move) {
+  const side = isMirrored(move) ? -1 : 1; // mirrored dribble moves step to the right
+  switch (move.replace(/L$/, '')) {
     case 'dunk':
     case 'layup':
       return { to: at(Math.max(0, dist - (move === 'dunk' ? 0.56 : 0.6) * scale), 0), win: [0, release] };
@@ -49,11 +53,11 @@ export function movePath(move: MoveName, x: number, z: number, hoop: V3, heightM
     case 'fadeaway':
       return { to: at(-0.75, 0), win: [0.35, 1.0] };
     case 'crossover':
-      return { to: at(0.4, 0.7), win: [0.25, 0.8] };
+      return { to: at(0.4, 0.7 * side), win: [0.25, 0.8] };
     case 'betweenLegs':
-      return { to: at(0.3, 0.3), win: [0.1, 0.7] };
+      return { to: at(0.3, 0.3 * side), win: [0.1, 0.7] };
     case 'behindBack':
-      return { to: at(0.3, 0.6), win: [0.2, 0.9] };
+      return { to: at(0.3, 0.6 * side), win: [0.2, 0.9] };
     default:
       return { to: at(0.12, 0), win: [0.4, 0.95] };
   }
@@ -188,6 +192,7 @@ export class Match {
   private driving = false;
   private driveFinish: MoveName = 'layup';
   private afterDribble = false;
+  private dribbleChain = 0;
   /** Where the ball is in a player's hands, from the rendered skeleton (set by the view). */
   anchor: ((p: SimPlayer) => V3 | null) | null = null;
   private cutter = -1;
@@ -283,6 +288,7 @@ export class Match {
     this.ball = { kind: 'held', holder: p.id, dribbleT: 0 };
     p.hand = 1;
     this.afterDribble = false;
+    this.dribbleChain = 0;
     this.phase = phase;
     this.phaseT = 0;
     this.decideT = 0.8 + this.rnd() * 0.6;
@@ -421,7 +427,14 @@ export class Match {
         }
       } else if (this.afterDribble) {
         this.afterDribble = false;
-        this.startDrive(h);
+        // Sometimes chain a second move (double crossover...), from the hand the ball is in now.
+        if (this.dribbleChain < 2 && this.rnd() < 0.35) {
+          this.dribbleChain++;
+          this.dribbleMove(h, dribbleFor(DRIBBLE_MOVES[Math.floor(this.rnd() * DRIBBLE_MOVES.length)], h.hand));
+        } else {
+          this.dribbleChain = 0;
+          this.startDrive(h);
+        }
       } else if (this.driving) {
         h.tx = hoop.x - d * 0.9;
         h.tz = hoop.z + (h.z > 0 ? 0.4 : -0.4);
@@ -478,7 +491,8 @@ export class Match {
     if (this.rnd() < 0.14 + h.def.r.inside / 600 && this.phaseT > 1) {
       // Often set the drive up with a dribble move first.
       if (this.rnd() < 0.55) {
-        this.dribbleMove(h, DRIBBLE_MOVES[Math.floor(this.rnd() * DRIBBLE_MOVES.length)]);
+        // The version that starts in the hand the ball is in (right -> left or left -> right).
+        this.dribbleMove(h, dribbleFor(DRIBBLE_MOVES[Math.floor(this.rnd() * DRIBBLE_MOVES.length)], h.hand));
         return;
       }
       this.startDrive(h);
@@ -920,7 +934,7 @@ export class Match {
       p.actionT += dt;
       p.stunT = Math.max(0, p.stunT - dt);
       if (p.action === 'move' && p.move && p.actionT > MOVE_TIMING[p.move].dur) {
-        if (isDribbleMove(p.move)) p.hand = -1;
+        if (isDribbleMove(p.move)) p.hand = endHand(p.move);
         p.action = 'none';
         p.move = null;
       }
