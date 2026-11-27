@@ -8,7 +8,8 @@
     "build": "vite build",
     "test": "vitest run",
     "export-spec": "tsx scripts/export-spec.ts",
-    "court": "tsx tools/court/render.ts"
+    "court": "tsx tools/court/render.ts",
+    "screens": "tsx tools/screens/render.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
