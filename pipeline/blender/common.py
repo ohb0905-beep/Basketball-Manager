@@ -149,3 +149,84 @@ def empty(name, center, col):
 
 def deg(a):
     return math.radians(a)
+
+
+def pbr_material(name, tex, color=None, albedo=True, roughness=0.6, normal_strength=1.0):
+    """Material from a CC0 photo set assets/textures/<tex>_{albedo,roughness,normal}.jpg.
+    With albedo=False the photo only supplies surface detail (roughness + normal) and
+    `color` is the base colour (e.g. navy seat fabric). Exports cleanly to glTF."""
+    mat = material(name, color or (0.8, 0.8, 0.8), roughness=roughness)
+    nt = mat.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    def img(kind, non_color):
+        node = nt.nodes.new("ShaderNodeTexImage")
+        node.image = bpy.data.images.load(path("assets", "textures", f"{tex}_{kind}.jpg"), check_existing=True)
+        if non_color:
+            node.image.colorspace_settings.name = "Non-Color"
+        return node
+    if albedo:
+        nt.links.new(img("albedo", False).outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(img("roughness", True).outputs["Color"], bsdf.inputs["Roughness"])
+    nmap = nt.nodes.new("ShaderNodeNormalMap")
+    nmap.inputs["Strength"].default_value = normal_strength
+    nt.links.new(img("normal", True).outputs["Color"], nmap.inputs["Color"])
+    nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+    return mat
+
+
+def box_project_uv(me, tile_m):
+    """UV0 by box projection in world metres / tile_m (textures repeat every tile_m)."""
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    uv = bm.loops.layers.uv.get("UVMap") or bm.loops.layers.uv.new("UVMap")
+    for f in bm.faces:
+        n = f.normal
+        ax = max(range(3), key=lambda i: abs(n[i]))
+        a, b = [(1, 2), (0, 2), (0, 1)][ax]
+        for loop in f.loops:
+            co = loop.vert.co
+            loop[uv].uv = (co[a] / tile_m, co[b] / tile_m)
+    bm.to_mesh(me)
+    bm.free()
+
+
+def obox(bm, center, ax_x, ax_y, ax_z, hx, hy, hz, mat_index=0):
+    """Oriented box in Blender space: center + unit axes + half extents."""
+    from mathutils import Vector
+    c0, X, Y, Z = Vector(center), Vector(ax_x), Vector(ax_y), Vector(ax_z)
+    vs = []
+    for sz in (-1, 1):
+        for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            vs.append(bm.verts.new(c0 + X * (sx * hx) + Y * (sy * hy) + Z * (sz * hz)))
+    b, t = vs[:4], vs[4:]
+    faces = [(b[3], b[2], b[1], b[0]), (t[0], t[1], t[2], t[3]), (b[0], b[1], t[1], t[0]),
+             (b[1], b[2], t[2], t[1]), (b[2], b[3], t[3], t[2]), (b[3], b[0], t[0], t[3])]
+    for f in faces:
+        bm.faces.new(f).material_index = mat_index
+
+
+def beam(bm, p0, p1, w, h=None, mat_index=0):
+    """Square-ish beam between two project-space points (rails, truss members, net strands)."""
+    from mathutils import Vector
+    a, b = Vector(B(*p0)), Vector(B(*p1))
+    d = b - a
+    length = d.length
+    if length < 1e-6:
+        return
+    z = d / length
+    ref = Vector((0, 0, 1)) if abs(z.z) < 0.9 else Vector((1, 0, 0))
+    x = ref.cross(z).normalized()
+    y = z.cross(x)
+    obox(bm, (a + b) / 2, x, y, z, w / 2, (h or w) / 2, length / 2, mat_index)
+
+
+def bm_object(name, bm, col, mats):
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new(name, me)
+    for m in mats:
+        obj.data.materials.append(m)
+    col.objects.link(obj)
+    return obj

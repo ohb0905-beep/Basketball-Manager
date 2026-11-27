@@ -11,3 +11,12 @@ Team and league logos are trademarks of their owners; they are used here only fo
 | assets/textures/maple_albedo.jpg | https://ambientcg.com/view?id=WoodFloor051 (WoodFloor051_4K-JPG_Color) | CC0 1.0 | yes |
 | assets/textures/maple_roughness.jpg | https://ambientcg.com/view?id=WoodFloor051 (WoodFloor051_4K-JPG_Roughness) | CC0 1.0 | yes |
 | assets/textures/maple_normal.jpg | https://ambientcg.com/view?id=WoodFloor051 (WoodFloor051_4K-JPG_NormalGL) | CC0 1.0 | yes |
+| assets/textures/fabric086_albedo.jpg | https://ambientcg.com/view?id=Fabric086 (2K-JPG Color) | CC0 1.0 | yes |
+| assets/textures/fabric086_roughness.jpg | https://ambientcg.com/view?id=Fabric086 (2K-JPG Roughness) | CC0 1.0 | yes |
+| assets/textures/fabric086_normal.jpg | https://ambientcg.com/view?id=Fabric086 (2K-JPG NormalGL) | CC0 1.0 | yes |
+| assets/textures/concrete046_albedo.jpg | https://ambientcg.com/view?id=Concrete046 (2K-JPG Color) | CC0 1.0 | yes |
+| assets/textures/concrete046_roughness.jpg | https://ambientcg.com/view?id=Concrete046 (2K-JPG Roughness) | CC0 1.0 | yes |
+| assets/textures/concrete046_normal.jpg | https://ambientcg.com/view?id=Concrete046 (2K-JPG NormalGL) | CC0 1.0 | yes |
+| assets/textures/metal027_albedo.jpg | https://ambientcg.com/view?id=Metal027 (2K-JPG Color) | CC0 1.0 | yes |
+| assets/textures/metal027_roughness.jpg | https://ambientcg.com/view?id=Metal027 (2K-JPG Roughness) | CC0 1.0 | yes |
+| assets/textures/metal027_normal.jpg | https://ambientcg.com/view?id=Metal027 (2K-JPG NormalGL) | CC0 1.0 | yes |

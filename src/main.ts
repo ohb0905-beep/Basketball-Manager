@@ -135,6 +135,10 @@ resize();
 
 if (import.meta.env.DEV) Object.assign(window, { __app: { scene, camera, arena, ball, renderer } }); // devtools inspection
 
+// Performance diagnosis: ?noreflect and/or ?nopost switch those passes off.
+const qs = new URLSearchParams(location.search);
+const DIAG = { noReflect: qs.has('noreflect'), noPost: qs.has('nopost') };
+
 const stepper = new FixedStepper();
 const clock = new THREE.Clock();
 const look = new THREE.Vector3();
@@ -168,8 +172,9 @@ renderer.setAnimationLoop(() => {
   }
   $('gauge').style.width = `${Math.round(ball.charge * 100)}%`;
 
-  reflection.update();
-  post.render();
+  if (!DIAG.noReflect) reflection.update();
+  if (DIAG.noPost) renderer.render(scene, camera);
+  else post.render();
 
   frames++;
   const now = performance.now();

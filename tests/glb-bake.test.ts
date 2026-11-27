@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { loadGlb } from './helpers/glb';
 
 const ASSETS = resolve(__dirname, '../public/assets');
-const UNBAKED = /^(Collider_|Net_|Backboard_|Scoreboard_Screen_|LEDRing_|ScorersTable_Screen|CourtLights)/;
+const UNBAKED = /^(Collider_|Net_|Backboard_(home|away)$|Glass_|SuiteGlow|ShotClock_Screen|Scoreboard_Screen_|LEDRing_|ScorersTable_Screen|CourtLights)/;
 
 test('every mesh except Collider_*, Net, glass backboard, emissive screens has TEXCOORD_1 and a lightmap extras entry', async () => {
   const doc = await loadGlb();

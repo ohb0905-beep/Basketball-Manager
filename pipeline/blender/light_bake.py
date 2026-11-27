@@ -24,7 +24,7 @@ QUICK = "--quick" in sys.argv
 c.open_blend()
 scene = bpy.context.scene
 # Transparent glass/net and self-lit LEDs get no lightmap.
-UNBAKED = re.compile(r"^(Collider_|Net_|Backboard_|Scoreboard_Screen_|LEDRing_|ScorersTable_Screen|CourtLights|PreviewCam)")
+UNBAKED = re.compile(r"^(Collider_|Net_|Backboard_(home|away)$|Glass_|SuiteGlow|ShotClock_Screen|Scoreboard_Screen_|LEDRing_|ScorersTable_Screen|CourtLights|PreviewCam)")
 LM_DIR = c.path("public", "assets", "lightmaps")
 ENV_DIR = c.path("public", "assets", "env")
 PREV_DIR = c.path("pipeline", "out", "previews")

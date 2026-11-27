@@ -157,25 +157,90 @@ wall = bpy.data.objects.new("Ceiling_Wall", me)
 wall.data.materials.append(dark)
 col.objects.link(wall)
 
-steel = c.material("Truss", c.hex_color("#2a2c31"), roughness=0.5, metallic=0.7)
-beams = []
+steel = c.pbr_material("Truss", "metal027", roughness=0.45, normal_strength=0.5)
+
+# Space trusses: top + bottom chords, verticals and alternating diagonals.
+tbm = bmesh.new()
+TOP, BOT = 35.9, 34.5
+def truss(p0, p1, panels):
+    (x0, z0), (x1, z1) = p0, p1
+    for yy in (TOP, BOT):
+        c.beam(tbm, (x0, yy, z0), (x1, yy, z1), 0.18)
+    for k in range(panels + 1):
+        t = k / panels
+        x, z = x0 + (x1 - x0) * t, z0 + (z1 - z0) * t
+        c.beam(tbm, (x, BOT, z), (x, TOP, z), 0.1)
+        if k < panels:
+            t2 = (k + 1) / panels
+            xn, zn = x0 + (x1 - x0) * t2, z0 + (z1 - z0) * t2
+            a, b = ((x, BOT, z), (xn, TOP, zn)) if k % 2 == 0 else ((x, TOP, z), (xn, BOT, zn))
+            c.beam(tbm, a, b, 0.08)
 for x in range(-42, 43, 7):
-    beams.append(c.box(f"_truss_x{x}", (x, 34.8, 0), (0.6, 0.9, 80), col, steel))
+    truss((x, -40), (x, 40), 23)
 for z in range(-35, 36, 7):
-    beams.append(c.box(f"_truss_z{z}", (0, 35.7, z), (90, 0.9, 0.6), col, steel))
+    truss((-45, z), (45, z), 26)
+c.box_project_uv(c.bm_object("Truss", tbm, col, [steel]).data, 1.0)
+
+# Catwalk ring around the scoreboard: grating deck, two rails, hangers up to the truss.
+cbm = bmesh.new()
+grate = c.pbr_material("Catwalk_Grate", "metal027", roughness=0.5, normal_strength=0.8)
+N_CW = 64
+pts = [(24.0 * math.cos(2 * math.pi * i / N_CW), 17.0 * math.sin(2 * math.pi * i / N_CW)) for i in range(N_CW)]
+for i in range(N_CW):
+    (x0, z0), (x1, z1) = pts[i], pts[(i + 1) % N_CW]
+    c.beam(cbm, (x0, 31.5, z0), (x1, 31.5, z1), 1.0, 0.06)
+    for off, yy in ((0.5, 32.55), (-0.5, 32.55), (0.5, 32.05), (-0.5, 32.05)):
+        r0, r1 = 1 + off / 24.0, 1 + off / 24.0
+        c.beam(cbm, (x0 * r0, yy, z0 * r0), (x1 * r1, yy, z1 * r1), 0.04)
+    if i % 4 == 0:
+        c.beam(cbm, (x0, 31.5, z0), (x0, BOT, z0), 0.05)
+        for off in (0.5, -0.5):
+            r0 = 1 + off / 24.0
+            c.beam(cbm, (x0 * r0, 31.5, z0 * r0), (x0 * r0, 32.6, z0 * r0), 0.04)
+c.box_project_uv(c.bm_object("Catwalk", cbm, col, [grate]).data, 1.0)
+
+# Speaker clusters hung at the scoreboard's corners and mid-sides.
+sbm = bmesh.new()
+spk = c.material("Speakers", c.hex_color("#0c0c0e"), roughness=0.7)
+from mathutils import Vector
+for sx, sz in ((14.3, 9.2), (-14.3, 9.2), (14.3, -9.2), (-14.3, -9.2), (0, 9.6), (0, -9.6), (14.8, 0), (-14.8, 0)):
+    out = Vector(c.B(sx, 0, sz)).normalized()
+    up = Vector((0, 0, 1))
+    side = up.cross(out).normalized()
+    for k in range(4):
+        tilt = 0.12 * k
+        fwd = (out * math.cos(tilt) - up * math.sin(tilt)).normalized()
+        upk = side.cross(fwd).normalized()
+        center = Vector(c.B(sx, 31.0 - 0.62 * k, sz))
+        c.obox(sbm, center, side, fwd, upk, 0.45, 0.32, 0.3)
+    c.beam(sbm, (sx, 31.3, sz), (sx, BOT, sz), 0.04)
+c.bm_object("Speakers", sbm, col, [spk])
+
+# Banners: championships over the +X end, retired numbers over the -X end, facing the court.
+def banner_material(file):
+    mat = c.material(f"Banner_{file}", (0.5, 0.5, 0.5), roughness=0.85)
+    nt = mat.node_tree
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = bpy.data.images.load(os.path.join(SCREENS, f"{file}.png"), check_existing=True)
+    nt.links.new(tex.outputs["Color"], nt.nodes["Principled BSDF"].inputs["Base Color"])
+    return mat
+champs = [1947, 1956, 1975, 2015, 2017, 2018, 2022]
+for i, year in enumerate(champs):
+    z = (i - (len(champs) - 1) / 2) * 3.0
+    quad(f"Banner_Champ_{year}", (41.0, 28.0, z), (0, 0, 1), (0, 1, 0), 2.4, 4.0, banner_material(f"banner_champ_{year}"))
+retired = [13, 14, 16, 17, 24, 42]
+for i, num in enumerate(retired):
+    z = (i - (len(retired) - 1) / 2) * 3.0
+    quad(f"Banner_Retired_{num}", (-41.0, 28.0, z), (0, 0, -1), (0, 1, 0), 2.4, 4.0, banner_material(f"banner_retired_{num}"))
+
 fixture_mat = c.material("CourtLight_Fixture", c.hex_color("#e8e8e8"), roughness=0.3, emission=(1.0, 0.97, 0.92), emission_strength=20.0)
-fixtures = []
+fbm = bmesh.new()
 for i in range(28):
-    a = 2 * math.pi * i / 28
-    for rx, rz in ((14.0, 9.0), (20.0, 14.0)):
-        fixtures.append(c.box(f"_fix_{i}_{rx}", (rx * math.cos(a), 33.5, rz * math.sin(a)), (0.6, 0.35, 0.6), col, fixture_mat))
-for name, parts in (("Truss", beams), ("CourtLights", fixtures)):
-    bpy.ops.object.select_all(action="DESELECT")
-    for p in parts:
-        p.select_set(True)
-    bpy.context.view_layer.objects.active = parts[0]
-    bpy.ops.object.join()
-    parts[0].name = parts[0].data.name = name
+    a = 2 * math.pi * (i + 0.5) / 28
+    # Fixtures where the bake's court lights are (26 x 19 m ring), aimed at the floor.
+    x, z = 26.0 * math.cos(a), 19.0 * math.sin(a)
+    c.beam(fbm, (x, 31.25, z), (x * 0.97, 30.75, z * 0.97), 0.55, 0.45)
+c.bm_object("CourtLights", fbm, col, [fixture_mat])
 
 c.save_blend()
 print("overhead stage done")
