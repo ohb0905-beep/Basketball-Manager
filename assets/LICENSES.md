@@ -20,3 +20,10 @@ Team and league logos are trademarks of their owners; they are used here only fo
 | assets/textures/metal027_albedo.jpg | https://ambientcg.com/view?id=Metal027 (2K-JPG Color) | CC0 1.0 | yes |
 | assets/textures/metal027_roughness.jpg | https://ambientcg.com/view?id=Metal027 (2K-JPG Roughness) | CC0 1.0 | yes |
 | assets/textures/metal027_normal.jpg | https://ambientcg.com/view?id=Metal027 (2K-JPG NormalGL) | CC0 1.0 | yes |
+
+## Match-view spike (public/assets/players, not committed)
+
+| file | source URL | license | approved |
+|---|---|---|---|
+| public/assets/players/player.gltf, Superhero_Male_FullBody.bin, T_*.png | https://quaternius.itch.io/universal-base-characters (Universal Base Characters[Standard].zip, Base Characters/Godot - UE; two image URIs renamed to the files that exist) | CC0 1.0 | yes (2026-11-27) |
+| public/assets/players/anims.glb | https://quaternius.itch.io/universal-animation-library (Universal Animation Library[Standard].zip, Unreal-Godot/UAL1_Standard.glb) | CC0 1.0 | yes (2026-11-27) |

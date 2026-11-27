@@ -1,0 +1,717 @@
+// SPIKE: hand-keyed basketball moves for the Quaternius humanoid (right-handed player).
+// Character space at model scale: 1.81 m tall, facing +Z, the right hand on -X.
+// Each move lists its keys and where the ball is (which hand) over time; the engine
+// reads the timing (release etc.) from MOVE_TIMING in ../engine-side data.
+import type { Key, Pose } from './rig';
+
+/** A hand, both hands, a point in character space (a bounce on the floor), or released. */
+export type BallHold = 'R' | 'L' | 'both' | 'free' | [number, number, number];
+export type MoveDef = { keys: Key[]; ball: [number, BallHold][] };
+
+const STAND: Pose = {
+  hips: [0, 0.93, -0.05],
+  hipsRot: [4, 0, 0],
+  spine: [4, 0, 0],
+  head: [0, 0, 0],
+  footR: [-0.14, 0.086, -0.06],
+  footL: [0.14, 0.086, -0.1],
+  handR: [-0.24, 0.98, 0.02],
+  handL: [0.24, 0.98, 0.02],
+  elbowR: [-0.5, -1, -0.6],
+  elbowL: [0.5, -1, -0.6],
+  palmR: [1, 0, 0],
+  palmL: [-1, 0, 0],
+  fingersR: [0, -1, 0.1],
+  fingersL: [0, -1, 0.1],
+  toeR: [0, -0.55, 1],
+  toeL: [0, -0.55, 1],
+  curlR: 0.3,
+  curlL: 0.3,
+};
+
+const pointed: [number, number, number] = [0, -1, 0.35];
+const flat: [number, number, number] = [0, -0.55, 1];
+
+// ---- Jump shot -------------------------------------------------------------------------
+const jumper: MoveDef = {
+  keys: [
+    {
+      t: 0,
+      pose: {
+        ...STAND,
+        // Catch / triple threat: knees bent, ball at the waist in both hands.
+        hips: [0, 0.86, -0.07],
+        hipsRot: [10, 0, 0],
+        spine: [8, 0, 0],
+        head: [-6, 0, 0],
+        footR: [-0.16, 0.086, -0.0],
+        footL: [0.15, 0.086, -0.14],
+        handR: [-0.13, 1.03, 0.2],
+        palmR: [0.3, 0.8, 0.3],
+        fingersR: [0.2, 0.2, 1],
+        handL: [0.12, 1.1, 0.24],
+        palmL: [-1, 0.1, 0],
+        fingersL: [0, 0.4, 1],
+        curlR: 0.15,
+        curlL: 0.15,
+      },
+    },
+    { t: 0.2, pose: { hips: [0, 0.79, -0.08], hipsRot: [14, 0, 0], spine: [10, 0, 0], handR: [-0.12, 0.98, 0.24], handL: [0.12, 1.05, 0.27] } },
+    {
+      t: 0.38,
+      pose: {
+        // Rising: legs extend, ball comes up the middle past the face.
+        hips: [0, 0.97, -0.05],
+        hipsRot: [4, 0, 0],
+        spine: [2, 0, 0],
+        head: [-10, 0, 0],
+        handR: [-0.13, 1.48, 0.3],
+        palmR: [0, 1, 0.2],
+        fingersR: [0.15, 0.4, -1],
+        elbowR: [-0.2, -1, 0.15],
+        handL: [0.05, 1.58, 0.34],
+        palmL: [-1, 0, 0],
+        fingersL: [0, 1, 0.3],
+      },
+    },
+    {
+      t: 0.5,
+      pose: {
+        // Take-off at the set point: ball above the forehead, shooting elbow under it.
+        hips: [0, 1.16, -0.04],
+        hipsRot: [0, 0, 0],
+        spine: [-2, 0, 0],
+        footR: [-0.15, 0.17, -0.04],
+        footL: [0.14, 0.16, -0.15],
+        toeR: pointed,
+        toeL: pointed,
+        handR: [-0.12, 1.83, 0.14],
+        palmR: [0, 1, 0.3],
+        fingersR: [0.1, 0.3, -1],
+        handL: [0.05, 1.92, 0.19],
+      },
+    },
+    {
+      t: 0.62,
+      pose: {
+        // Release at the top: arm extends up and out towards the rim, wrist snaps.
+        hips: [0, 1.3, -0.03],
+        spine: [-3, 0, 0],
+        head: [-12, 0, 0],
+        footR: [-0.15, 0.32, -0.05],
+        footL: [0.14, 0.31, -0.16],
+        handR: [-0.12, 2.12, 0.28],
+        palmR: [0, 0.35, 1],
+        fingersR: [0, 1, -0.2],
+        elbowR: [-0.2, -0.3, -1],
+        handL: [0.17, 1.92, 0.2],
+        palmL: [-1, 0, 0.2],
+      },
+    },
+    {
+      t: 0.74,
+      pose: {
+        // Follow-through: "reach into the cookie jar", fingers pointing down at the rim.
+        hips: [0, 1.28, -0.03],
+        footR: [-0.15, 0.3, -0.05],
+        footL: [0.14, 0.29, -0.16],
+        handR: [-0.12, 2.1, 0.36],
+        palmR: [0, -0.55, -0.8],
+        fingersR: [0, -0.8, 0.6],
+        curlR: 0.1,
+        handL: [0.2, 1.86, 0.2],
+      },
+    },
+    {
+      t: 0.96,
+      pose: {
+        // Landing: knees absorb, arms start to come down, follow-through held.
+        hips: [0, 0.84, -0.06],
+        hipsRot: [8, 0, 0],
+        spine: [6, 0, 0],
+        head: [-6, 0, 0],
+        footR: [-0.15, 0.086, -0.05],
+        footL: [0.14, 0.086, -0.15],
+        toeR: flat,
+        toeL: flat,
+        handR: [-0.2, 1.55, 0.36],
+        elbowR: [-0.6, -1, -0.4],
+        fingersR: [0, -0.9, 0.4],
+        handL: [0.24, 1.35, 0.2],
+        palmL: [-1, 0, 0],
+      },
+    },
+    { t: 1.35, pose: { ...STAND } },
+  ],
+  ball: [
+    [0, 'both'],
+    [0.5, 'R'],
+    [0.62, 'free'],
+  ],
+};
+
+// ---- Fadeaway: lean back away from the defender, right knee kicks up --------------------
+const fadeaway: MoveDef = {
+  keys: [
+    { t: 0, pose: { ...jumper.keys[0].pose, hips: [0, 0.84, -0.06] } },
+    { t: 0.2, pose: { hips: [0, 0.78, -0.07], hipsRot: [12, 0, 0], spine: [10, 0, 0], handR: [-0.12, 1.0, 0.24], handL: [0.12, 1.06, 0.27] } },
+    {
+      t: 0.4,
+      pose: {
+        hips: [0, 0.98, -0.07],
+        hipsRot: [0, 0, 0],
+        spine: [-4, 0, 0],
+        head: [-10, 0, 0],
+        handR: [-0.13, 1.5, 0.28],
+        palmR: [0, 1, 0.2],
+        fingersR: [0.15, 0.4, -1],
+        elbowR: [-0.2, -1, 0.15],
+        handL: [0.05, 1.6, 0.32],
+        palmL: [-1, 0, 0],
+        fingersL: [0, 1, 0.3],
+      },
+    },
+    {
+      t: 0.52,
+      pose: {
+        hips: [0, 1.14, -0.1],
+        hipsRot: [-6, 0, 0],
+        spine: [-10, 0, 0],
+        footR: [-0.15, 0.2, -0.02],
+        footL: [0.14, 0.18, -0.16],
+        toeR: pointed,
+        toeL: pointed,
+        handR: [-0.12, 1.8, 0.1],
+        palmR: [0, 1, 0.3],
+        fingersR: [0.1, 0.3, -1],
+        handL: [0.05, 1.9, 0.15],
+      },
+    },
+    {
+      t: 0.66,
+      pose: {
+        // Release at the top, leaning back, right knee up between shooter and defender.
+        hips: [0, 1.3, -0.13],
+        hipsRot: [-9, 0, 0],
+        spine: [-16, 0, 0],
+        head: [-16, 0, 0],
+        footR: [-0.14, 0.62, 0.3],
+        kneeR: [0, 0.4, 1],
+        footL: [0.14, 0.34, -0.14],
+        handR: [-0.12, 2.06, 0.2],
+        palmR: [0, 0.35, 1],
+        fingersR: [0, 1, -0.25],
+        elbowR: [-0.2, -0.3, -1],
+        handL: [0.18, 1.86, 0.12],
+        palmL: [-1, 0, 0.2],
+      },
+    },
+    {
+      t: 0.78,
+      pose: {
+        hips: [0, 1.26, -0.14],
+        footR: [-0.14, 0.55, 0.26],
+        handR: [-0.12, 2.04, 0.28],
+        palmR: [0, -0.55, -0.8],
+        fingersR: [0, -0.8, 0.6],
+        curlR: 0.1,
+        handL: [0.22, 1.8, 0.14],
+      },
+    },
+    {
+      t: 1.0,
+      pose: {
+        hips: [0, 0.84, -0.1],
+        hipsRot: [4, 0, 0],
+        spine: [0, 0, 0],
+        head: [-4, 0, 0],
+        footR: [-0.15, 0.086, -0.02],
+        kneeR: [0, 0, 1],
+        footL: [0.14, 0.086, -0.18],
+        toeR: flat,
+        toeL: flat,
+        handR: [-0.2, 1.55, 0.34],
+        elbowR: [-0.6, -1, -0.4],
+        fingersR: [0, -0.9, 0.4],
+        handL: [0.24, 1.35, 0.2],
+      },
+    },
+    { t: 1.45, pose: { ...STAND } },
+  ],
+  ball: [
+    [0, 'both'],
+    [0.52, 'R'],
+    [0.66, 'free'],
+  ],
+};
+
+// ---- Floater: off the left foot in the lane, early one-handed high release ----------------
+const floater: MoveDef = {
+  keys: [
+    {
+      t: 0,
+      pose: {
+        ...STAND,
+        // Last dribble picked up at the right hip mid-stride.
+        hips: [0, 0.9, -0.02],
+        hipsRot: [12, 0, 0],
+        spine: [10, 0, 0],
+        head: [-4, 0, 0],
+        footR: [-0.13, 0.086, 0.28],
+        footL: [0.13, 0.24, -0.34],
+        toeL: pointed,
+        handR: [-0.2, 1.02, 0.22],
+        palmR: [0.5, 0.6, 0.3],
+        fingersR: [0, 0.3, 1],
+        handL: [0.0, 1.08, 0.3],
+        palmL: [-1, 0, 0],
+        fingersL: [0, 0.3, 1],
+        curlR: 0.15,
+        curlL: 0.15,
+      },
+    },
+    {
+      t: 0.15,
+      pose: {
+        // Plant the left foot, ball to the chest.
+        hips: [0, 0.86, 0.04],
+        footR: [-0.13, 0.22, -0.18],
+        toeR: pointed,
+        footL: [0.13, 0.086, 0.18],
+        toeL: flat,
+        handR: [-0.12, 1.28, 0.3],
+        handL: [0.06, 1.32, 0.34],
+      },
+    },
+    {
+      t: 0.3,
+      pose: {
+        // Take off: right knee drives up, ball comes up in the right hand.
+        hips: [0, 1.08, 0.08],
+        hipsRot: [4, 0, 0],
+        spine: [2, 0, 0],
+        head: [-12, 0, 0],
+        footR: [-0.13, 0.55, 0.3],
+        kneeR: [0, 0.3, 1],
+        footL: [0.13, 0.2, -0.02],
+        toeL: pointed,
+        handR: [-0.12, 1.72, 0.32],
+        palmR: [0, 1, 0.2],
+        fingersR: [0, 0.3, -1],
+        elbowR: [-0.2, -1, 0.1],
+        handL: [0.2, 1.55, 0.34],
+      },
+    },
+    {
+      t: 0.42,
+      pose: {
+        // Release on the way up: soft flick from high, off-arm out for protection.
+        hips: [0, 1.22, 0.1],
+        footR: [-0.13, 0.62, 0.3],
+        footL: [0.13, 0.32, -0.04],
+        handR: [-0.1, 2.06, 0.42],
+        palmR: [0, 0.45, 1],
+        fingersR: [0, 1, -0.1],
+        elbowR: [-0.2, -0.3, -1],
+        handL: [0.32, 1.5, 0.3],
+        palmL: [0, 0, 1],
+        fingersL: [0.3, 0.6, 0.5],
+      },
+    },
+    {
+      t: 0.55,
+      pose: {
+        hips: [0, 1.24, 0.12],
+        handR: [-0.1, 2.04, 0.5],
+        palmR: [0, -0.5, -0.8],
+        fingersR: [0, -0.8, 0.6],
+        curlR: 0.1,
+      },
+    },
+    {
+      t: 0.8,
+      pose: {
+        hips: [0, 0.86, 0.14],
+        hipsRot: [10, 0, 0],
+        spine: [8, 0, 0],
+        head: [-4, 0, 0],
+        footR: [-0.13, 0.086, 0.22],
+        kneeR: [0, 0, 1],
+        footL: [0.13, 0.086, -0.04],
+        toeR: flat,
+        toeL: flat,
+        handR: [-0.26, 1.1, 0.22],
+        elbowR: [-0.6, -1, -0.4],
+        fingersR: [0, -0.9, 0.4],
+        handL: [0.27, 1.05, 0.14],
+        palmL: [-1, 0, 0],
+      },
+    },
+    { t: 1.1, pose: { ...STAND } },
+  ],
+  ball: [
+    [0, 'both'],
+    [0.28, 'R'],
+    [0.42, 'free'],
+  ],
+};
+
+// ---- Layup: underhand finger roll off the left foot -----------------------------------------
+// The ball is carried up on the upturned palm (back of the hand to the floor), the arm
+// reaches up and out to the rim, and the ball rolls off the fingertips.
+const layup: MoveDef = {
+  keys: [
+    { t: 0, pose: { ...floater.keys[0].pose } },
+    { t: 0.15, pose: { ...floater.keys[1].pose } },
+    {
+      t: 0.3,
+      pose: {
+        // Take-off: right knee drives, ball scooped onto the right palm at the hip.
+        hips: [0, 1.1, 0.1],
+        hipsRot: [2, 0, 0],
+        spine: [2, 0, 0],
+        head: [-16, 0, 0],
+        footR: [-0.13, 0.64, 0.3],
+        kneeR: [0, 0.4, 1],
+        footL: [0.13, 0.22, -0.02],
+        toeL: pointed,
+        handR: [-0.16, 1.32, 0.42],
+        palmR: [0, 1, 0],
+        fingersR: [0, 0.15, 1],
+        elbowR: [-0.3, -1, -0.2],
+        curlR: 0.15,
+        handL: [0.1, 1.42, 0.46],
+        palmL: [-1, 0, 0],
+        fingersL: [0, 0.3, 1],
+      },
+    },
+    {
+      t: 0.48,
+      pose: {
+        // Full reach: arm long, palm up under the ball, fingers pointing up at the rim.
+        hips: [0, 1.36, 0.14],
+        spine: [-6, 0, 0],
+        head: [-26, 0, 0],
+        footR: [-0.13, 0.82, 0.26],
+        footL: [0.13, 0.42, -0.06],
+        handR: [-0.1, 2.0, 0.58],
+        palmR: [0, 0.85, -0.5],
+        fingersR: [0, 0.5, 0.85],
+        elbowR: [-0.2, -1, -0.3],
+        handL: [0.3, 1.55, 0.3],
+        palmL: [0, 0, 1],
+        fingersL: [0.3, 0.6, 0.5],
+      },
+    },
+    {
+      t: 0.6,
+      pose: {
+        // Fingertip roll: the fingers flick up, the palm still faces the sky.
+        hips: [0, 1.34, 0.16],
+        handR: [-0.1, 2.08, 0.6],
+        palmR: [0, 0.4, -0.9],
+        fingersR: [0, 0.9, 0.4],
+        curlR: 0.05,
+      },
+    },
+    { t: 0.86, pose: { ...floater.keys[5].pose, hips: [0, 0.84, 0.18] } },
+    { t: 1.15, pose: { ...STAND } },
+  ],
+  ball: [
+    [0, 'both'],
+    [0.3, 'R'],
+    [0.48, 'R'],
+    [0.52, 'free'],
+  ],
+};
+
+// ---- Dribble moves ---------------------------------------------------------------------------
+// Low dribbling stance; the ball goes hand -> floor -> other hand. Floor points are in
+// character space (ball centre 0.12 m off the floor). They end with the ball in the left hand.
+const LOW: Partial<Pose> = {
+  hips: [0, 0.8, -0.04],
+  hipsRot: [12, 0, 0],
+  spine: [18, 0, 0],
+  head: [-14, 0, 0],
+  footR: [-0.22, 0.086, 0.04],
+  footL: [0.2, 0.086, -0.12],
+  toeR: flat,
+  toeL: flat,
+  kneeR: [-0.2, 0, 1],
+  kneeL: [0.2, 0, 1],
+  handR: [-0.32, 0.78, 0.26],
+  palmR: [0.2, -1, 0.1],
+  fingersR: [0, -0.3, 1],
+  elbowR: [-0.6, -0.3, -0.7],
+  handL: [0.3, 0.88, 0.14],
+  palmL: [-0.4, -0.2, 0.8],
+  fingersL: [0.2, 0.5, 0.8],
+  elbowL: [0.6, -0.5, -0.6],
+  curlR: 0.15,
+  curlL: 0.2,
+};
+const LOW_LEFT: Partial<Pose> = {
+  hips: [0.06, 0.8, -0.02],
+  hipsRot: [12, 8, 0],
+  spine: [18, 6, 0],
+  footR: [-0.16, 0.086, -0.12],
+  footL: [0.3, 0.086, 0.1],
+  handL: [0.34, 0.8, 0.28],
+  palmL: [-0.2, -1, 0.1],
+  fingersL: [0, -0.3, 1],
+  elbowL: [0.6, -0.3, -0.7],
+  handR: [-0.24, 0.9, 0.2],
+  palmR: [0.4, -0.2, 0.8],
+  fingersR: [-0.2, 0.5, 0.8],
+  elbowR: [-0.6, -0.5, -0.6],
+};
+
+const crossover: MoveDef = {
+  keys: [
+    { t: 0, pose: { ...STAND, ...LOW } },
+    { t: 0.14, pose: { hips: [-0.06, 0.78, -0.03], hipsRot: [12, -8, 0], handR: [-0.34, 0.86, 0.24] } },
+    {
+      t: 0.26,
+      pose: {
+        // Snap the ball down and across in front of the body.
+        handR: [-0.14, 0.5, 0.36],
+        palmR: [0.7, -0.7, 0],
+        fingersR: [0.5, -0.5, 0.6],
+        hips: [-0.02, 0.76, -0.02],
+      },
+    },
+    { t: 0.38, pose: { handL: [0.2, 0.52, 0.36], palmL: [-0.6, -0.8, 0], fingersL: [-0.3, -0.5, 0.8], handR: [-0.28, 0.7, 0.22] } },
+    { t: 0.5, pose: { ...LOW_LEFT, hips: [0.1, 0.78, 0.0] } },
+    { t: 0.8, pose: { ...LOW_LEFT } },
+  ],
+  ball: [
+    [0, 'R'],
+    [0.2, 'R'],
+    [0.32, [0.0, 0.12, 0.46]],
+    [0.46, 'L'],
+    [0.8, 'L'],
+  ],
+};
+
+const betweenLegs: MoveDef = {
+  keys: [
+    { t: 0, pose: { ...STAND, ...LOW, footL: [0.2, 0.086, -0.02] } },
+    {
+      t: 0.18,
+      pose: {
+        // Left foot lunges forward; the ball is pushed down between the legs.
+        footL: [0.22, 0.086, 0.42],
+        footR: [-0.2, 0.086, -0.16],
+        hips: [0, 0.7, 0.08],
+        spine: [24, 0, 0],
+        handR: [-0.22, 0.56, 0.3],
+        palmR: [0.6, -0.8, -0.2],
+        fingersR: [0.4, -0.7, -0.4],
+      },
+    },
+    { t: 0.3, pose: { handR: [-0.2, 0.62, 0.16], handL: [0.26, 0.5, 0.1], palmL: [-0.6, -0.6, 0.4], fingersL: [-0.2, -0.6, 0.6] } },
+    { t: 0.44, pose: { handL: [0.3, 0.6, 0.16], palmL: [-0.2, -1, 0.1] } },
+    { t: 0.66, pose: { ...LOW_LEFT, footL: [0.26, 0.086, 0.2], hips: [0.04, 0.76, 0.02] } },
+    { t: 0.9, pose: { ...LOW_LEFT } },
+  ],
+  ball: [
+    [0, 'R'],
+    [0.18, 'R'],
+    [0.3, [0.02, 0.12, 0.18]],
+    [0.42, 'L'],
+    [0.9, 'L'],
+  ],
+};
+
+const behindBack: MoveDef = {
+  keys: [
+    { t: 0, pose: { ...STAND, ...LOW } },
+    {
+      t: 0.18,
+      pose: {
+        // Pull the ball back past the right hip.
+        handR: [-0.34, 0.8, -0.08],
+        palmR: [0.3, -0.6, 0.7],
+        fingersR: [0, -0.6, -0.8],
+        elbowR: [-0.8, 0, -0.4],
+        hipsRot: [12, 10, 0],
+      },
+    },
+    {
+      t: 0.32,
+      pose: {
+        // Wrap it behind the back towards the left side.
+        handR: [-0.08, 0.72, -0.3],
+        palmR: [1, -0.3, 0],
+        fingersR: [0.3, -0.5, -0.8],
+        elbowR: [-0.6, 0.2, -0.6],
+        hipsRot: [12, 16, 0],
+        spine: [16, 6, 0],
+      },
+    },
+    { t: 0.46, pose: { handR: [-0.22, 0.8, -0.1], handL: [0.36, 0.58, 0.02], palmL: [-0.3, -0.9, 0.2], fingersL: [0, -0.4, 0.9] } },
+    { t: 0.6, pose: { ...LOW_LEFT, hipsRot: [12, 4, 0] } },
+    { t: 0.95, pose: { ...LOW_LEFT } },
+  ],
+  ball: [
+    [0, 'R'],
+    [0.32, 'R'],
+    [0.44, [0.3, 0.12, -0.12]],
+    [0.56, 'L'],
+    [0.95, 'L'],
+  ],
+};
+
+// ---- Dunk: two-foot gather, ball cocked behind the head, two-hand slam, hang on the rim ----
+const dunk: MoveDef = {
+  keys: [
+    {
+      t: 0,
+      pose: {
+        ...STAND,
+        hips: [0, 0.92, 0.0],
+        hipsRot: [12, 0, 0],
+        spine: [10, 0, 0],
+        footR: [-0.14, 0.086, 0.25],
+        footL: [0.14, 0.2, -0.3],
+        toeL: pointed,
+        handR: [-0.13, 1.2, 0.28],
+        palmR: [1, 0, 0],
+        fingersR: [0, 0.4, 1],
+        handL: [0.13, 1.2, 0.28],
+        palmL: [-1, 0, 0],
+        fingersL: [0, 0.4, 1],
+        curlR: 0.15,
+        curlL: 0.15,
+      },
+    },
+    {
+      t: 0.2,
+      pose: {
+        // Two-foot plant and load: ball swings down to the knees.
+        hips: [0, 0.7, -0.02],
+        hipsRot: [22, 0, 0],
+        spine: [16, 0, 0],
+        head: [-14, 0, 0],
+        footR: [-0.16, 0.086, 0.06],
+        footL: [0.16, 0.086, 0.02],
+        toeL: flat,
+        handR: [-0.13, 0.85, 0.32],
+        handL: [0.13, 0.85, 0.32],
+      },
+    },
+    {
+      t: 0.38,
+      pose: {
+        // Explode: arms swing the ball up overhead.
+        hips: [0, 1.22, 0.04],
+        hipsRot: [0, 0, 0],
+        spine: [-4, 0, 0],
+        head: [-20, 0, 0],
+        footR: [-0.15, 0.24, -0.04],
+        footL: [0.15, 0.22, -0.06],
+        toeR: pointed,
+        toeL: pointed,
+        handR: [-0.12, 2.05, 0.18],
+        fingersR: [0, 1, 0.2],
+        handL: [0.12, 2.05, 0.18],
+        fingersL: [0, 1, 0.2],
+      },
+    },
+    {
+      t: 0.54,
+      pose: {
+        // Apex: ball cocked behind the head, knees tucked.
+        hips: [0, 1.62, 0.06],
+        spine: [-12, 0, 0],
+        head: [-16, 0, 0],
+        footR: [-0.16, 0.86, -0.18],
+        footL: [0.16, 0.9, -0.22],
+        kneeR: [0, 0.2, 1],
+        kneeL: [0, 0.2, 1],
+        handR: [-0.13, 2.5, -0.12],
+        palmR: [1, 0, 0.3],
+        fingersR: [0, 0.6, -0.8],
+        elbowR: [-0.4, 0.3, 1],
+        handL: [0.13, 2.5, -0.12],
+        palmL: [-1, 0, 0.3],
+        fingersL: [0, 0.6, -0.8],
+        elbowL: [0.4, 0.3, 1],
+      },
+    },
+    {
+      t: 0.64,
+      pose: {
+        // Slam: both arms whip forward and down through the rim.
+        hips: [0, 1.6, 0.12],
+        spine: [12, 0, 0],
+        head: [-4, 0, 0],
+        footR: [-0.16, 0.82, -0.2],
+        footL: [0.16, 0.84, -0.24],
+        handR: [-0.13, 2.36, 0.56],
+        palmR: [0.6, -0.6, 0.4],
+        fingersR: [0, -0.5, 1],
+        elbowR: [-0.6, -0.4, -0.3],
+        handL: [0.13, 2.36, 0.56],
+        palmL: [-0.6, -0.6, 0.4],
+        fingersL: [0, -0.5, 1],
+        elbowL: [0.6, -0.4, -0.3],
+      },
+    },
+    {
+      t: 0.76,
+      pose: {
+        // Hang on the rim for a beat.
+        hips: [0, 1.46, 0.1],
+        spine: [2, 0, 0],
+        footR: [-0.15, 0.56, 0.0],
+        footL: [0.15, 0.58, -0.05],
+        kneeR: [0, 0, 1],
+        kneeL: [0, 0, 1],
+        handR: [-0.17, 2.52, 0.48],
+        palmR: [0, -1, 0],
+        fingersR: [0, 0.2, 1],
+        handL: [0.17, 2.52, 0.48],
+        palmL: [0, -1, 0],
+        fingersL: [0, 0.2, 1],
+        curlR: 0.85,
+        curlL: 0.85,
+      },
+    },
+    { t: 0.9, pose: { hips: [0, 1.38, 0.08], footR: [-0.15, 0.48, 0.0], footL: [0.15, 0.5, -0.05], handR: [-0.17, 2.46, 0.46], handL: [0.17, 2.46, 0.46] } },
+    {
+      t: 1.1,
+      pose: {
+        hips: [0, 0.8, 0.02],
+        hipsRot: [12, 0, 0],
+        spine: [8, 0, 0],
+        footR: [-0.16, 0.086, 0.04],
+        footL: [0.16, 0.086, -0.02],
+        toeR: flat,
+        toeL: flat,
+        handR: [-0.26, 1.3, 0.2],
+        palmR: [1, 0, 0],
+        fingersR: [0, -0.3, 1],
+        elbowR: [-0.5, -1, -0.3],
+        handL: [0.26, 1.3, 0.2],
+        palmL: [-1, 0, 0],
+        fingersL: [0, -0.3, 1],
+        elbowL: [0.5, -1, -0.3],
+        curlR: 0.3,
+        curlL: 0.3,
+      },
+    },
+    { t: 1.45, pose: { ...STAND } },
+  ],
+  ball: [
+    [0, 'both'],
+    [0.64, 'free'],
+  ],
+};
+
+export const MOVE_CLIPS = { jumper, fadeaway, floater, layup, dunk, crossover, betweenLegs, behindBack } as const;
+
+export const DRIBBLE_MOVES = ['crossover', 'betweenLegs', 'behindBack'] as const;
+export type DribbleMove = (typeof DRIBBLE_MOVES)[number];
+export const isDribbleMove = (m: string): m is DribbleMove => (DRIBBLE_MOVES as readonly string[]).includes(m);
+export type MoveName = keyof typeof MOVE_CLIPS;

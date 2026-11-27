@@ -1,0 +1,987 @@
+// SPIKE: a small 5-on-5 basketball match engine. Pure logic, no three.js.
+// Players move on the court plane (x along the length, z across). The ball is a body
+// supplied by the caller (Rapier in the browser, a simple ballistic body in tests); the
+// engine holds it in hands, carries passes kinematically and launches shots with a real
+// velocity, then reads where it goes.
+import { COURT, HOOP, hoopCenter } from '../court/spec';
+import { MOVE_CLIPS, DRIBBLE_MOVES, isDribbleMove, type MoveName } from './moves/clips';
+import type { PlayerDef, TeamDef } from './roster';
+
+/** Timing of each hand-keyed move, read from its keys: total length and ball release. */
+export const MOVE_TIMING = Object.fromEntries(
+  Object.entries(MOVE_CLIPS).map(([name, def]) => [
+    name,
+    { dur: def.keys[def.keys.length - 1].t, release: def.ball.find(([, h]) => h === 'free')?.[0] ?? def.keys[def.keys.length - 1].t },
+  ]),
+) as Record<MoveName, { dur: number; release: number }>;
+
+export const MOVE_LABEL: Record<MoveName, string> = {
+  jumper: '점프슛',
+  fadeaway: '페이더웨이',
+  floater: '플로터',
+  layup: '레이업',
+  dunk: '덩크',
+  crossover: '크로스오버',
+  betweenLegs: '비트윈 더 레그',
+  behindBack: '비하인드 더 백',
+};
+
+/**
+ * Where a player travels during a move (the clips are authored in place) and over which
+ * part of the move. Shots go towards the hoop (layup and dunk right up to it), a fadeaway
+ * drifts back, dribble moves step to the player's left.
+ */
+export function movePath(move: MoveName, x: number, z: number, hoop: V3, heightM: number): { to: { x: number; z: number }; win: [number, number] } {
+  const dist = Math.hypot(hoop.x - x, hoop.z - z);
+  const ux = (hoop.x - x) / (dist || 1);
+  const uz = (hoop.z - z) / (dist || 1);
+  const lx = uz; // the player's left when facing the hoop
+  const lz = -ux;
+  const scale = heightM / 1.81;
+  const at = (fwd: number, left: number) => ({ x: x + ux * fwd + lx * left, z: z + uz * fwd + lz * left });
+  const release = MOVE_TIMING[move].release;
+  switch (move) {
+    case 'dunk':
+    case 'layup':
+      return { to: at(Math.max(0, dist - (move === 'dunk' ? 0.56 : 0.6) * scale), 0), win: [0, release] };
+    case 'floater':
+      return { to: at(0.8, 0), win: [0, 0.8] };
+    case 'fadeaway':
+      return { to: at(-0.75, 0), win: [0.35, 1.0] };
+    case 'crossover':
+      return { to: at(0.4, 0.7), win: [0.25, 0.8] };
+    case 'betweenLegs':
+      return { to: at(0.3, 0.3), win: [0.1, 0.7] };
+    case 'behindBack':
+      return { to: at(0.3, 0.6), win: [0.2, 0.9] };
+    default:
+      return { to: at(0.12, 0), win: [0.4, 0.95] };
+  }
+}
+
+export type V3 = { x: number; y: number; z: number };
+
+export interface BallBody {
+  /** Pin the ball at p (kinematic, no collisions). */
+  hold(p: V3): void;
+  /** Release as a free body from p with velocity v. */
+  launch(p: V3, v: V3): void;
+  pos(): V3;
+  vel(): V3;
+  /** Advance the ball's own simulation by dt seconds. */
+  step(dt: number): void;
+}
+
+export type Action = 'none' | 'move' | 'pass' | 'catch' | 'jump';
+
+export type SimPlayer = {
+  id: number;
+  team: 0 | 1;
+  slot: number;
+  def: PlayerDef;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  tx: number;
+  tz: number;
+  /** Radians, 0 = facing +Z (the model's forward), CCW looking down from +Y. */
+  facing: number;
+  action: Action;
+  actionT: number;
+  /** The hand-keyed move being played (action 'move'); moveSeq changes on every new move. */
+  move: MoveName | null;
+  moveSeq: number;
+  moveFrom: { x: number; z: number };
+  moveTo: { x: number; z: number };
+  moveWin: [number, number];
+  /** Dribbling hand: 1 right, -1 left. */
+  hand: 1 | -1;
+  /** Seconds a beaten defender is still recovering. */
+  stunT: number;
+  /** In a defensive stance (crouch). */
+  stance: boolean;
+  urgency: number;
+  stats: { pts: number; reb: number; ast: number; fgm: number; fga: number; tpm: number; tpa: number; stl: number; tov: number };
+};
+
+export type Phase = 'tipoff' | 'advance' | 'half' | 'shot' | 'loose' | 'made' | 'dead' | 'break' | 'final';
+
+export type GameEvent = { clock: string; quarter: number; text: string; team?: 0 | 1 };
+
+type Ball =
+  | { kind: 'held'; holder: number; dribbleT: number }
+  | { kind: 'pass'; from: number; to: number; t: number; dur: number; sx: number; sy: number; sz: number; steal: number | null }
+  | { kind: 'shot'; shooter: number; t: number; dur: number; three: boolean; touched: boolean; move: MoveName }
+  | { kind: 'loose'; t: number; lastTeam: 0 | 1 }
+  | { kind: 'dead'; t: number };
+
+export type MatchOptions = { quarterSec?: number; seed?: number };
+
+const HALF_L = COURT.lengthM / 2;
+const HALF_W = COURT.widthM / 2;
+const G = 9.81;
+const RIM_R = HOOP.rimInnerDiameterM / 2;
+
+/** Team 0 attacks +X (the 'away' hoop), team 1 attacks -X. */
+export const attackHoop = (team: 0 | 1): V3 => hoopCenter(team === 0 ? 'away' : 'home');
+const dirOf = (team: 0 | 1) => (team === 0 ? 1 : -1);
+const smooth01 = (k: number) => {
+  const c = Math.min(1, Math.max(0, k));
+  return c * c * (3 - 2 * c);
+};
+function turnTo(from: number, to: number, k: number) {
+  let d = to - from;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+  return from + d * Math.min(1, k);
+}
+
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Initial velocity that carries a ballistic body from p to target in T seconds. */
+export function launchVelocity(p: V3, target: V3, T: number): V3 {
+  return {
+    x: (target.x - p.x) / T,
+    y: (target.y - p.y) / T + 0.5 * G * T,
+    z: (target.z - p.z) / T,
+  };
+}
+
+/** Is a spot on the floor beyond the three-point line (for the given attacking hoop)? */
+export function isThree(x: number, z: number, hoop: V3): boolean {
+  if (Math.abs(z) >= COURT.cornerThreeM - 0.05 && Math.abs(x - hoop.x) < COURT.cornerStraightLenM) return true;
+  return Math.hypot(x - hoop.x, z - hoop.z) >= COURT.threePtRadiusM;
+}
+
+/** Offensive spots as (distance from the attacking baseline side of the hoop, z). */
+const SPOTS: [number, number][] = [
+  [7.8, 0], // PG top
+  [5.2, 5.6], // SG right wing
+  [5.2, -5.6], // SF left wing
+  [0.6, 6.9], // PF right corner
+  [1.6, -2.0], // C low post
+];
+
+export class Match {
+  readonly players: SimPlayer[] = [];
+  readonly teams: [TeamDef, TeamDef];
+  readonly score: [number, number] = [0, 0];
+  readonly events: GameEvent[] = [];
+  quarter = 1;
+  clock: number;
+  shotClock = 24;
+  phase: Phase = 'tipoff';
+  offense: 0 | 1 = 0;
+  private ball: Ball = { kind: 'dead', t: 0 };
+  private phaseT = 0;
+  private decideT = 1;
+  private driving = false;
+  private driveFinish: MoveName = 'layup';
+  private afterDribble = false;
+  /** Where the ball is in a player's hands, from the rendered skeleton (set by the view). */
+  anchor: ((p: SimPlayer) => V3 | null) | null = null;
+  private cutter = -1;
+  private cutT = 0;
+  private lastPass: { from: number; t: number } | null = null;
+  private prevBallY = 0;
+  private readonly quarterSec: number;
+  private readonly rnd: () => number;
+  private time = 0;
+
+  constructor(
+    home: TeamDef,
+    away: TeamDef,
+    readonly body: BallBody,
+    opts: MatchOptions = {},
+  ) {
+    this.teams = [home, away];
+    this.quarterSec = opts.quarterSec ?? 12 * 60;
+    this.clock = this.quarterSec;
+    this.rnd = mulberry32(opts.seed ?? 7);
+    let id = 0;
+    for (const team of [0, 1] as const) {
+      this.teams[team].starters.forEach((def, slot) => {
+        this.players.push({
+          id: id++,
+          team,
+          slot,
+          def,
+          x: 0,
+          z: 0,
+          vx: 0,
+          vz: 0,
+          tx: 0,
+          tz: 0,
+          facing: 0,
+          action: 'none',
+          actionT: 0,
+          move: null,
+          moveSeq: 0,
+          moveFrom: { x: 0, z: 0 },
+          moveTo: { x: 0, z: 0 },
+          moveWin: [0, 1],
+          hand: 1,
+          stunT: 0,
+          stance: false,
+          urgency: 1,
+          stats: { pts: 0, reb: 0, ast: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, stl: 0, tov: 0 },
+        });
+      });
+    }
+    this.setupTip();
+  }
+
+  // ---- public read helpers -----------------------------------------------------------
+  get holder(): SimPlayer | null {
+    return this.ball.kind === 'held' ? this.players[this.ball.holder] : null;
+  }
+  get ballKind(): Ball['kind'] {
+    return this.ball.kind;
+  }
+  clockText(): string {
+    const s = Math.max(0, Math.ceil(this.clock));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+
+  // ---- setup -------------------------------------------------------------------------
+  private setupTip() {
+    // Centre jump: centres in the circle, the rest around it on their own halves.
+    for (const p of this.players) {
+      const d = dirOf(p.team);
+      const back = [3.5, 2.5, 2.5, 1.5, 0.6][p.slot];
+      const side = [0, 3.5, -3.5, 4.5, 0][p.slot];
+      p.x = p.tx = -d * back;
+      p.z = p.tz = side;
+      p.facing = d > 0 ? Math.PI / 2 : -Math.PI / 2;
+    }
+    this.body.hold({ x: 0, y: 2.6, z: 0 });
+    this.ball = { kind: 'dead', t: 0 };
+    this.phase = 'tipoff';
+    this.phaseT = 0;
+  }
+
+  private log(text: string, team?: 0 | 1) {
+    this.events.push({ clock: this.clockText(), quarter: this.quarter, text, team });
+    if (this.events.length > 200) this.events.shift();
+  }
+
+  private give(p: SimPlayer, phase: Phase) {
+    if (this.offense !== p.team) {
+      this.offense = p.team;
+      this.shotClock = 24;
+    }
+    this.ball = { kind: 'held', holder: p.id, dribbleT: 0 };
+    p.hand = 1;
+    this.afterDribble = false;
+    this.phase = phase;
+    this.phaseT = 0;
+    this.decideT = 0.8 + this.rnd() * 0.6;
+    this.driving = false;
+    this.cutter = -1;
+  }
+
+  // ---- main step ---------------------------------------------------------------------
+  step(dt: number) {
+    this.time += dt;
+    this.phaseT += dt;
+    if (this.phase === 'final') {
+      this.moveAll(dt);
+      return;
+    }
+
+    const live = this.phase === 'advance' || this.phase === 'half' || this.phase === 'shot' || this.phase === 'loose';
+    if (live) {
+      this.clock -= dt;
+      if (this.phase !== 'shot') this.shotClock -= dt;
+    }
+
+    switch (this.phase) {
+      case 'tipoff':
+        this.stepTip();
+        break;
+      case 'advance':
+      case 'half':
+        this.stepOffense(dt);
+        break;
+      case 'shot':
+        this.stepShotPositions();
+        break;
+      case 'loose':
+        this.stepLoose();
+        break;
+      case 'made':
+      case 'dead':
+        if (this.phaseT > 1.6) this.restartAfterDead();
+        else this.setBackToDefense();
+        break;
+      case 'break':
+        if (this.phaseT > 4) {
+          this.quarter++;
+          this.clock = this.quarterSec;
+          this.setupTip();
+        }
+        break;
+    }
+
+    this.stepBall(dt);
+    this.moveAll(dt);
+
+    if (live && this.clock <= 0 && this.phase !== 'shot') this.endQuarter();
+    else if (live && this.shotClock <= 0 && (this.phase === 'advance' || this.phase === 'half')) {
+      const h = this.holder;
+      if (h) h.stats.tov++;
+      this.log(`샷클락 바이얼레이션 — ${this.teams[this.offense].abbr}`, this.offense);
+      this.turnover();
+    }
+  }
+
+  private endQuarter() {
+    this.clock = 0;
+    if (this.quarter >= 4 && this.score[0] !== this.score[1]) {
+      this.phase = 'final';
+      this.log(`경기 종료  ${this.teams[0].abbr} ${this.score[0]} : ${this.score[1]} ${this.teams[1].abbr}`);
+    } else {
+      this.phase = 'break';
+      this.log(`${this.quarter}쿼터 종료  ${this.score[0]} : ${this.score[1]}`);
+    }
+    this.phaseT = 0;
+    this.body.hold({ x: 0, y: 1.2, z: 0 });
+    this.ball = { kind: 'dead', t: 0 };
+  }
+
+  private stepTip() {
+    if (this.phaseT < 1.2) return;
+    const c0 = this.players[4];
+    const c1 = this.players[9];
+    const win = this.rnd() < 0.5 + (c0.def.heightM - c1.def.heightM) * 2 ? 0 : 1;
+    const winner = this.players[win * 5 + 0];
+    this.log(`${this.quarter}쿼터 시작 — 점프볼은 ${this.teams[win].abbr}`, win);
+    this.offense = win;
+    this.give(winner, 'advance');
+    this.shotClock = 24;
+  }
+
+  // ---- offense / defense -------------------------------------------------------------
+  private spotFor(p: SimPlayer): [number, number] {
+    const hoop = attackHoop(p.team);
+    const d = dirOf(p.team);
+    const [back, z] = SPOTS[p.slot];
+    return [hoop.x - d * back, z];
+  }
+
+  private stepOffense(dt: number) {
+    const h = this.holder;
+    if (!h) return;
+    const hoop = attackHoop(h.team);
+    const d = dirOf(h.team);
+    const team = this.players.filter((p) => p.team === h.team);
+
+    // Off-ball: run to spots, with an occasional cut to the rim.
+    this.cutT -= dt;
+    if (this.phase === 'half' && this.cutT <= 0) {
+      const options = team.filter((p) => p !== h);
+      this.cutter = this.rnd() < 0.55 ? options[Math.floor(this.rnd() * options.length)].id : -1;
+      this.cutT = 2.5 + this.rnd() * 2.5;
+    }
+    for (const p of team) {
+      if (p === h) continue;
+      let [sx, sz] = this.spotFor(p);
+      if (this.phase === 'advance') sx = sx - d * 2; // trailing into the half court
+      if (p.id === this.cutter && this.cutT > 1.2) {
+        sx = hoop.x - d * 1.4;
+        sz = p.z > 0 ? 1.0 : -1.0;
+      }
+      p.tx = sx;
+      p.tz = sz;
+      p.urgency = this.phase === 'advance' ? 0.9 : p.id === this.cutter ? 1 : 0.55;
+      p.stance = false;
+    }
+
+    // Ball handler.
+    if (h.action === 'none') {
+      if (this.phase === 'advance') {
+        const [sx, sz] = this.spotFor(h);
+        h.tx = sx;
+        h.tz = sz;
+        h.urgency = 0.75;
+        const across = d * h.x > -1; // over half court
+        if ((across && Math.hypot(h.x - sx, h.z - sz) < 2.5) || this.phaseT > 8) {
+          this.phase = 'half';
+          this.phaseT = 0;
+        }
+      } else if (this.afterDribble) {
+        this.afterDribble = false;
+        this.startDrive(h);
+      } else if (this.driving) {
+        h.tx = hoop.x - d * 0.9;
+        h.tz = hoop.z + (h.z > 0 ? 0.4 : -0.4);
+        h.urgency = 1;
+        const dist = Math.hypot(h.x - hoop.x, h.z - hoop.z);
+        const f = this.driveFinish;
+        if (f === 'dunk' && dist < 2.4) this.shoot(h, 'dunk');
+        else if (f === 'layup' && dist < 2.2) this.shoot(h, 'layup');
+        else if (f === 'floater' && dist < 4.2 && dist > 2.6) this.shoot(h, 'floater');
+        else if ((f === 'jumper' || f === 'fadeaway') && dist < 5.4 && dist > 3.6) this.shoot(h, this.openness(h) < 1.4 ? 'fadeaway' : 'jumper');
+        else if (dist < 1.6) this.shoot(h, 'layup');
+        else if (this.phaseT > 3) this.driving = false;
+      } else {
+        // Hold near the spot, small dribble moves.
+        this.decideT -= dt;
+        if (this.decideT <= 0) this.decide(h);
+      }
+    }
+
+    this.defend();
+  }
+
+  private openness(p: SimPlayer): number {
+    let best = 99;
+    for (const q of this.players) if (q.team !== p.team) best = Math.min(best, Math.hypot(q.x - p.x, q.z - p.z));
+    return best;
+  }
+
+  /** Chance that a shot from p's spot goes in (used for decisions and the aim error). */
+  makeChance(p: SimPlayer): { chance: number; three: boolean } {
+    const hoop = attackHoop(p.team);
+    const dist = Math.hypot(p.x - hoop.x, p.z - hoop.z);
+    const three = isThree(p.x, p.z, hoop);
+    const r = p.def.r;
+    let base: number;
+    if (dist < 2.2) base = 0.4 + r.inside / 500; // ~0.56
+    else if (!three) base = 0.32 + r.mid / 600 - (dist - 2.2) * 0.012;
+    else base = 0.22 + r.three / 500 - Math.max(0, dist - 7.4) * 0.05;
+    const open = this.openness(p);
+    const contest = (open - 1.8) * (dist < 2.2 ? 0.12 : 0.05);
+    base += Math.max(dist < 2.2 ? -0.2 : -0.12, Math.min(0.06, contest));
+    return { chance: Math.max(0.05, Math.min(0.85, base)), three };
+  }
+
+  private decide(h: SimPlayer) {
+    this.decideT = 0.6 + this.rnd() * 0.9;
+    const { chance, three } = this.makeChance(h);
+    const value = chance * (three ? 3 : 2);
+    const open = this.openness(h);
+    if (this.shotClock < 3.5 || (value > 0.95 && this.rnd() < (open > 1.8 ? 0.55 : 0.12))) {
+      this.shoot(h);
+      return;
+    }
+    if (this.rnd() < 0.14 + h.def.r.inside / 600 && this.phaseT > 1) {
+      // Often set the drive up with a dribble move first.
+      if (this.rnd() < 0.55) {
+        this.dribbleMove(h, DRIBBLE_MOVES[Math.floor(this.rnd() * DRIBBLE_MOVES.length)]);
+        return;
+      }
+      this.startDrive(h);
+      return;
+    }
+    this.passOrReset(h);
+  }
+
+  private dribbleMove(h: SimPlayer, move: MoveName) {
+    const { to, win } = movePath(move, h.x, h.z, attackHoop(h.team), h.def.heightM);
+    this.startMove(h, move, to, win);
+    this.afterDribble = true;
+    // The on-ball defender may bite and lose a step.
+    const d = this.players[(1 - h.team) * 5 + h.slot];
+    let beat = '';
+    if (Math.hypot(d.x - h.x, d.z - h.z) < 2.6 && this.rnd() < 0.45 + (h.def.r.speed - d.def.r.def) / 150) {
+      d.stunT = 0.9 + this.rnd() * 0.4;
+      beat = ` — ${d.def.name}를 제쳤다!`;
+    }
+    this.log(`${h.def.name}의 ${MOVE_LABEL[move]}${beat}`, h.team);
+  }
+
+  private startMove(h: SimPlayer, move: MoveName, to: { x: number; z: number }, win: [number, number]) {
+    h.action = 'move';
+    h.move = move;
+    h.moveSeq++;
+    h.actionT = 0;
+    h.moveFrom = { x: h.x, z: h.z };
+    h.moveTo = to;
+    h.moveWin = win;
+    h.vx = h.vz = 0;
+    h.tx = to.x;
+    h.tz = to.z;
+  }
+
+  private startDrive(h: SimPlayer) {
+    this.driving = true;
+    this.phaseT = 0;
+    // How this drive will finish, decided up front.
+    const canDunk = h.def.heightM >= 1.98 || h.def.r.inside >= 80;
+    const r = this.rnd();
+    const floatP = h.def.pos === 'PG' || h.def.pos === 'SG' ? 0.3 : 0.15;
+    const dunkP = canDunk ? 0.35 : 0;
+    this.driveFinish = r < dunkP ? 'dunk' : r < dunkP + floatP ? 'floater' : r < dunkP + floatP + 0.3 ? 'jumper' : 'layup';
+    this.log(`${h.def.name}, 골밑으로 돌파`, h.team);
+  }
+
+  private passOrReset(h: SimPlayer) {
+    // Pass to the most open teammate (weighted by how good their shot would be).
+    let best: SimPlayer | null = null;
+    let bestScore = -1;
+    for (const q of this.players) {
+      if (q.team !== h.team || q === h) continue;
+      const c = this.makeChance(q);
+      const s = c.chance * (c.three ? 3 : 2) + this.openness(q) * 0.08 + this.rnd() * 0.35;
+      if (s > bestScore) {
+        bestScore = s;
+        best = q;
+      }
+    }
+    if (best && this.rnd() < 0.8) this.pass(h, best);
+    else {
+      // Re-position the handler a little.
+      const [sx, sz] = this.spotFor(h);
+      h.tx = sx + (this.rnd() - 0.5) * 3;
+      h.tz = Math.max(-HALF_W + 0.8, Math.min(HALF_W - 0.8, sz + (this.rnd() - 0.5) * 4));
+      h.urgency = 0.5;
+    }
+  }
+
+  private pass(from: SimPlayer, to: SimPlayer) {
+    const dist = Math.hypot(to.x - from.x, to.z - from.z);
+    const dur = 0.25 + dist / 13;
+    // Steal check: a defender close to the passing lane.
+    let steal: number | null = null;
+    for (const q of this.players) {
+      if (q.team === from.team) continue;
+      const t = ((q.x - from.x) * (to.x - from.x) + (q.z - from.z) * (to.z - from.z)) / (dist * dist || 1);
+      if (t < 0.2 || t > 0.95) continue;
+      const px = from.x + t * (to.x - from.x);
+      const pz = from.z + t * (to.z - from.z);
+      const off = Math.hypot(q.x - px, q.z - pz);
+      const chance = off < 0.9 ? 0.05 + (q.def.r.def / 100) * 0.12 - (from.def.r.pass / 100) * 0.06 : 0;
+      if (chance > 0 && this.rnd() < chance) steal = q.id;
+    }
+    const s = this.ballHand(from);
+    this.ball = { kind: 'pass', from: from.id, to: steal ?? to.id, t: 0, dur, sx: s.x, sy: s.y, sz: s.z, steal };
+    from.action = 'pass';
+    from.actionT = 0;
+    this.lastPass = steal === null ? { from: from.id, t: this.time } : null;
+  }
+
+  private shoot(h: SimPlayer, forced?: MoveName) {
+    const hoop = attackHoop(h.team);
+    const dist = Math.hypot(h.x - hoop.x, h.z - hoop.z);
+    const open = this.openness(h);
+    const mc = this.makeChance(h);
+    let chance = mc.chance;
+    const three = mc.three;
+    let move: MoveName = forced ?? 'jumper';
+    if (!forced) {
+      if (dist < 2.2) move = 'layup';
+      else if (!three && dist < 6.5 && open < 1.5 && this.rnd() < 0.55) move = 'fadeaway';
+    }
+    if (move === 'dunk') chance = 0.92;
+    else if (move === 'floater') chance = Math.max(0.2, Math.min(0.62, 0.3 + h.def.r.inside / 400 + (open - 1.5) * 0.04));
+    else if (move === 'fadeaway') chance = Math.min(0.6, chance + 0.05);
+    else if (move === 'layup') chance = Math.max(0.35, chance);
+
+    // Where the shooter travels during the move (the clips are authored in place).
+    const timing = MOVE_TIMING[move];
+    const ux = (hoop.x - h.x) / (dist || 1);
+    const uz = (hoop.z - h.z) / (dist || 1);
+    const path = movePath(move, h.x, h.z, hoop, h.def.heightM);
+    this.startMove(h, move, path.to, path.win);
+    this.phase = 'shot';
+    this.phaseT = 0;
+    this.driving = false;
+
+    const make = this.rnd() < chance;
+    // Aim: a make aims at the rim centre, a miss lands on the rim.
+    const ang = this.rnd() * Math.PI * 2;
+    const off = make ? this.rnd() * 0.04 : RIM_R * (1.02 + this.rnd() * 0.35);
+    const target = { x: hoop.x + Math.cos(ang) * off, y: hoop.y, z: hoop.z + Math.sin(ang) * off };
+    const T = move === 'floater' ? 0.95 + dist * 0.06 : move === 'layup' ? 0.5 : move === 'dunk' ? 0.3 : 0.7 + dist * 0.075;
+    this.ball = { kind: 'shot', shooter: h.id, t: -timing.release, dur: T, three, touched: false, move };
+    this.pendingShot = { target, T, dunk: move === 'dunk' ? { make, ux, uz } : null };
+    h.stats.fga++;
+    if (three) h.stats.tpa++;
+    const kind = three && move === 'jumper' ? '3점슛' : MOVE_LABEL[move];
+    this.log(`${h.def.name}의 ${kind}…`, h.team);
+  }
+  private pendingShot: { target: V3; T: number; dunk: { make: boolean; ux: number; uz: number } | null } | null = null;
+
+  private stepShotPositions() {
+    const b = this.ball;
+    if (b.kind !== 'shot') return;
+    const shooter = this.players[b.shooter];
+    const hoop = attackHoop(shooter.team);
+    const d = dirOf(shooter.team);
+    for (const p of this.players) {
+      if (p === shooter) continue;
+      if (p.team === shooter.team) {
+        if (p.slot >= 3) {
+          p.tx = hoop.x - d * 1.8;
+          p.tz = p.slot === 3 ? 1.5 : -1.5;
+          p.urgency = 0.9;
+        }
+      } else {
+        // Box out: between the matched player and the rim.
+        const man = this.players[(1 - p.team) * 5 + p.slot];
+        const ax = hoop.x - man.x;
+        const az = hoop.z - man.z;
+        const l = Math.hypot(ax, az) || 1;
+        p.tx = man.x + (ax / l) * 0.9;
+        p.tz = man.z + (az / l) * 0.9;
+        p.urgency = 0.8;
+        p.stance = false;
+      }
+    }
+    if (shooter.actionT > 1) shooter.tx = shooter.x;
+  }
+
+  private defend() {
+    const h = this.holder;
+    const hoopDef = attackHoop(this.offense); // the basket the defense protects
+    for (const p of this.players) {
+      if (p.team === this.offense) continue;
+      const man = this.players[this.offense * 5 + p.slot];
+      const onBall = man === h;
+      const gap = onBall ? 1.1 : 1.5 + Math.min(2, Math.hypot(man.x - hoopDef.x, man.z - hoopDef.z) * 0.12);
+      const ax = hoopDef.x - man.x;
+      const az = hoopDef.z - man.z;
+      const l = Math.hypot(ax, az) || 1;
+      let tx = man.x + (ax / l) * gap;
+      let tz = man.z + (az / l) * gap;
+      // Help: sag toward the ball if the handler is driving.
+      if (h && this.driving && !onBall && p.slot >= 3) {
+        tx = (tx + h.x) / 2;
+        tz = (tz + h.z) / 2;
+      }
+      p.tx = tx;
+      p.tz = tz;
+      p.urgency = onBall ? 0.95 : 0.7;
+      if (p.stunT > 0) p.urgency *= 0.2; // beaten: still recovering
+      p.stance = this.phase === 'half' && p.stunT <= 0 && Math.hypot(p.x - man.x, p.z - man.z) < 2.6;
+    }
+  }
+
+  private setBackToDefense() {
+    // Dead ball: the team with the ball heads back to bring it up, the other team runs
+    // back to set its defence around the basket it protects.
+    const hoop = attackHoop(this.offense);
+    for (const p of this.players) {
+      if (p.team === this.offense) {
+        const [sx, sz] = this.spotFor(p);
+        p.tx = sx - dirOf(p.team) * 13;
+        p.tz = sz * 0.6;
+      } else {
+        const [mx, mz] = this.spotFor(this.players[this.offense * 5 + p.slot]);
+        p.tx = mx + (hoop.x - mx) * 0.25;
+        p.tz = mz * 0.75;
+      }
+      p.urgency = 0.65;
+      p.stance = false;
+    }
+  }
+
+  private restartAfterDead() {
+    // Inbound: the offensive player closest to the team's own basket takes it.
+    const ownHoop = attackHoop((1 - this.offense) as 0 | 1);
+    const team = this.players.filter((p) => p.team === this.offense);
+    team.sort((a, b) => Math.hypot(a.x - ownHoop.x, a.z - ownHoop.z) - Math.hypot(b.x - ownHoop.x, b.z - ownHoop.z));
+    this.shotClock = 24;
+    this.give(team[0], 'advance');
+  }
+
+  private turnover() {
+    const other = (1 - this.offense) as 0 | 1;
+    this.offense = other;
+    this.ball = { kind: 'dead', t: 0 };
+    this.body.hold(this.ballHand(this.players[other * 5]));
+    this.phase = 'dead';
+    this.phaseT = 0;
+  }
+
+  // ---- shot in the air, rebounds -----------------------------------------------------
+  private stepLoose() {
+    const b = this.ball;
+    if (b.kind !== 'loose') return;
+    const bp = this.body.pos();
+    // Two nearest from each team chase, others hold.
+    for (const team of [0, 1] as const) {
+      const ps = this.players.filter((p) => p.team === team).sort((a, c) => Math.hypot(a.x - bp.x, a.z - bp.z) - Math.hypot(c.x - bp.x, c.z - bp.z));
+      ps.forEach((p, i) => {
+        if (i < 2 || Math.hypot(p.x - bp.x, p.z - bp.z) < 3) {
+          p.tx = bp.x;
+          p.tz = bp.z;
+          p.urgency = 1;
+        }
+        p.stance = false;
+      });
+    }
+    // Out of bounds.
+    if ((Math.abs(bp.x) > HALF_L || Math.abs(bp.z) > HALF_W) && bp.y < 1.2) {
+      const team = (1 - b.lastTeam) as 0 | 1;
+      this.log(`아웃 오브 바운즈 — ${this.teams[team].abbr} 공격권`, team);
+      this.offense = team;
+      this.ball = { kind: 'dead', t: 0 };
+      this.phase = 'dead';
+      this.phaseT = 0;
+      return;
+    }
+    if (b.t > 7) {
+      const team = (1 - b.lastTeam) as 0 | 1;
+      this.offense = team;
+      this.ball = { kind: 'dead', t: 0 };
+      this.phase = 'dead';
+      this.phaseT = 0;
+    }
+  }
+
+  private tryRebound() {
+    const bp = this.body.pos();
+    const b = this.ball;
+    if (b.kind !== 'loose') return;
+    let best: SimPlayer | null = null;
+    let bestD = 99;
+    for (const p of this.players) {
+      const reach = p.def.heightM * 1.3 + (p.def.r.reb / 100) * 0.35;
+      const dh = Math.hypot(p.x - bp.x, p.z - bp.z);
+      if (bp.y > reach || dh > 0.75) continue;
+      const score = dh - p.def.r.reb / 300 + this.rnd() * 0.25;
+      if (score < bestD) {
+        bestD = score;
+        best = p;
+      }
+    }
+    if (!best) return;
+    best.stats.reb++;
+    const offensive = best.team === this.offense;
+    this.log(`${best.def.name} ${offensive ? '공격' : '수비'} 리바운드`, best.team);
+    if (bp.y > 1.6) {
+      best.action = 'jump';
+      best.actionT = 0;
+    }
+    if (offensive) {
+      this.shotClock = Math.max(this.shotClock, 14);
+      this.give(best, 'half');
+    } else {
+      this.give(best, 'advance');
+    }
+  }
+
+  // ---- ball --------------------------------------------------------------------------
+  /** Where the ball sits in a player's hands (right side, waist height). */
+  ballHand(p: SimPlayer): V3 {
+    const s = p.def.heightM / 1.81;
+    const fx = Math.sin(p.facing);
+    const fz = Math.cos(p.facing);
+    const side = 0.25 * s * p.hand;
+    return { x: p.x + fx * 0.3 * s - fz * side, y: 0.95 * s, z: p.z + fz * 0.3 * s + fx * side };
+  }
+
+  private stepBall(dt: number) {
+    const b = this.ball;
+    switch (b.kind) {
+      case 'held': {
+        const p = this.players[b.holder];
+        b.dribbleT += dt;
+        const a = p.action === 'move' ? this.anchor?.(p) : null;
+        if (a) {
+          this.body.hold(a);
+          break;
+        }
+        const hand = this.ballHand(p);
+        const speed = Math.hypot(p.vx, p.vz);
+        // Dribble: bounce between the hand and the floor, faster while running.
+        const f = 1.6 + speed * 0.25;
+        const s = Math.abs(Math.sin(b.dribbleT * Math.PI * f));
+        hand.y = 0.13 + (hand.y - 0.13) * s;
+        this.body.hold(hand);
+        break;
+      }
+      case 'pass': {
+        b.t += dt;
+        const to = this.players[b.to];
+        const e = this.ballHand(to);
+        const k = Math.min(1, b.t / b.dur);
+        this.body.hold({
+          x: b.sx + (e.x - b.sx) * k,
+          y: b.sy + (e.y - b.sy) * k + Math.sin(k * Math.PI) * 0.35,
+          z: b.sz + (e.z - b.sz) * k,
+        });
+        if (k >= 1) {
+          const toP = this.players[b.to];
+          if (b.steal !== null) {
+            toP.stats.stl++;
+            this.players[b.from].stats.tov++;
+            this.log(`${toP.def.name} 스틸!`, toP.team);
+            this.give(toP, 'advance');
+          } else {
+            toP.action = 'catch';
+            toP.actionT = 0;
+            this.give(toP, this.phase === 'advance' ? 'advance' : 'half');
+            this.decideT = 0.25 + this.rnd() * 0.4; // catch and shoot / swing quickly
+          }
+        }
+        break;
+      }
+      case 'shot': {
+        b.t += dt;
+        const shooter = this.players[b.shooter];
+        if (b.t < 0) {
+          // Gather: in the shooter's hands as the clip has them; without a view, a simple rise.
+          const a = this.anchor?.(shooter);
+          if (a) this.body.hold(a);
+          else {
+            const k = Math.max(0, 1 + b.t / MOVE_TIMING[b.move].release);
+            const hand = this.ballHand(shooter);
+            const top = shooter.def.heightM * 1.32;
+            this.body.hold({ x: shooter.x + Math.sin(shooter.facing) * 0.25, y: hand.y + (top - hand.y) * k, z: shooter.z + Math.cos(shooter.facing) * 0.25 });
+          }
+          break;
+        }
+        if (this.pendingShot) {
+          const ps = this.pendingShot;
+          if (ps.dunk) {
+            // Slam: thrown down through the ring from just above it.
+            const hoop = attackHoop(shooter.team);
+            const o = ps.dunk.make ? 0.1 : 0.34;
+            const p = { x: hoop.x - ps.dunk.ux * o, y: hoop.y + 0.3, z: hoop.z - ps.dunk.uz * o };
+            this.body.launch(p, { x: ps.dunk.ux * 0.9, y: -4.5, z: ps.dunk.uz * 0.9 });
+            this.prevBallY = p.y;
+          } else {
+            const p = this.body.pos();
+            this.body.launch(p, launchVelocity(p, ps.target, ps.T));
+            this.prevBallY = p.y;
+          }
+          this.pendingShot = null;
+        }
+        this.body.step(dt);
+        const p = this.body.pos();
+        const v = this.body.vel();
+        const hoop = attackHoop(shooter.team);
+        // Score: centre passes down through the rim plane inside the ring.
+        if (this.prevBallY >= hoop.y && p.y < hoop.y && v.y < 0 && Math.hypot(p.x - hoop.x, p.z - hoop.z) < RIM_R) {
+          const pts = b.three ? 3 : 2;
+          this.score[shooter.team] += pts;
+          shooter.stats.pts += pts;
+          shooter.stats.fgm++;
+          if (b.three) shooter.stats.tpm++;
+          let assist = '';
+          if (this.lastPass && this.time - this.lastPass.t < 5 && this.players[this.lastPass.from].team === shooter.team && this.lastPass.from !== shooter.id) {
+            const a = this.players[this.lastPass.from];
+            a.stats.ast++;
+            assist = ` (어시스트 ${a.def.name})`;
+          }
+          this.lastPass = null;
+          this.log(`${shooter.def.name} ${b.move === 'dunk' ? '덩크' : `${pts}점`} 성공!${assist}  ${this.score[0]}:${this.score[1]}`, shooter.team);
+          this.offense = (1 - shooter.team) as 0 | 1;
+          this.ball = { kind: 'dead', t: 0 };
+          this.phase = 'made';
+          this.phaseT = 0;
+          this.prevBallY = p.y;
+          break;
+        }
+        this.prevBallY = p.y;
+        // Missed: once past the rim time and falling (or hit the floor), it is loose.
+        if ((b.t > b.dur + 0.15 && v.y < 0 && p.y < hoop.y - 0.1) || b.t > b.dur + 2.5 || p.y < 0.3) {
+          this.log(`${shooter.def.name} 실패`, shooter.team);
+          this.lastPass = null;
+          if (this.clock <= 0) {
+            this.endQuarter();
+            break;
+          }
+          this.ball = { kind: 'loose', t: 0, lastTeam: shooter.team };
+          this.phase = 'loose';
+          this.phaseT = 0;
+        }
+        break;
+      }
+      case 'loose':
+        b.t += dt;
+        this.body.step(dt);
+        this.tryRebound();
+        break;
+      case 'dead':
+        b.t += dt;
+        this.body.step(dt);
+        break;
+    }
+  }
+
+  // ---- movement ----------------------------------------------------------------------
+  private moveAll(dt: number) {
+    const bp = this.body.pos();
+    for (const p of this.players) {
+      p.actionT += dt;
+      p.stunT = Math.max(0, p.stunT - dt);
+      if (p.action === 'move' && p.move && p.actionT > MOVE_TIMING[p.move].dur) {
+        if (isDribbleMove(p.move)) p.hand = -1;
+        p.action = 'none';
+        p.move = null;
+      }
+      if (p.action === 'pass' && p.actionT > 0.45) p.action = 'none';
+      if (p.action === 'catch' && p.actionT > 0.3) p.action = 'none';
+      if (p.action === 'jump' && p.actionT > 0.8) p.action = 'none';
+      if (p.action === 'move') {
+        // Carried along the move's path; the clip does the rest.
+        const [t0, t1] = p.moveWin;
+        const k = smooth01((p.actionT - t0) / (t1 - t0));
+        p.x = p.moveFrom.x + (p.moveTo.x - p.moveFrom.x) * k;
+        p.z = p.moveFrom.z + (p.moveTo.z - p.moveFrom.z) * k;
+        p.vx = p.vz = 0;
+        const hoop = attackHoop(p.team);
+        p.facing = turnTo(p.facing, Math.atan2(hoop.x - p.x, hoop.z - p.z), dt * 10);
+        continue;
+      }
+      const frozen = p.action === 'jump';
+
+      const maxV = (3.2 + (p.def.r.speed / 100) * 3.8) * p.urgency * (p.stance ? 0.6 : 1);
+      let dx = p.tx - p.x;
+      let dz = p.tz - p.z;
+      const dist = Math.hypot(dx, dz);
+      let wantX = 0;
+      let wantZ = 0;
+      if (!frozen && dist > 0.15) {
+        const v = Math.min(maxV, dist * 2.2);
+        wantX = (dx / dist) * v;
+        wantZ = (dz / dist) * v;
+      }
+      // Separation from everyone else.
+      for (const q of this.players) {
+        if (q === p) continue;
+        dx = p.x - q.x;
+        dz = p.z - q.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.001 && d < 0.75) {
+          wantX += (dx / d) * (0.75 - d) * 6;
+          wantZ += (dz / d) * (0.75 - d) * 6;
+        }
+      }
+      const acc = 9 * dt;
+      p.vx += Math.max(-acc, Math.min(acc, wantX - p.vx));
+      p.vz += Math.max(-acc, Math.min(acc, wantZ - p.vz));
+      p.x += p.vx * dt;
+      p.z += p.vz * dt;
+      p.x = Math.max(-HALF_L - 1, Math.min(HALF_L + 1, p.x));
+      p.z = Math.max(-HALF_W - 1, Math.min(HALF_W + 1, p.z));
+
+      // Facing: along the run when fast; otherwise toward the ball (defenders face their man).
+      const speed = Math.hypot(p.vx, p.vz);
+      let face: number;
+      if (speed > 2.2 && !p.stance) face = Math.atan2(p.vx, p.vz);
+      else if (this.holder === p) {
+        const hoop = attackHoop(p.team);
+        face = Math.atan2(hoop.x - p.x, hoop.z - p.z);
+      } else face = Math.atan2(bp.x - p.x, bp.z - p.z);
+      let df = face - p.facing;
+      while (df > Math.PI) df -= 2 * Math.PI;
+      while (df < -Math.PI) df += 2 * Math.PI;
+      p.facing += df * Math.min(1, dt * 8);
+    }
+  }
+}

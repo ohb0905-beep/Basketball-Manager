@@ -1,0 +1,77 @@
+import { HOOP } from '../src/court/spec';
+import { Match, attackHoop, isThree, launchVelocity, type BallBody, type V3 } from '../src/match/engine';
+import { AWAY, HOME } from '../src/match/roster';
+
+/** Ballistic ball with a floor bounce; no rim, so aimed misses always miss. */
+function simpleBall(): BallBody {
+  let p: V3 = { x: 0, y: 1, z: 0 };
+  let v: V3 = { x: 0, y: 0, z: 0 };
+  let free = false;
+  return {
+    hold(q) {
+      p = { ...q };
+      v = { x: 0, y: 0, z: 0 };
+      free = false;
+    },
+    launch(q, w) {
+      p = { ...q };
+      v = { ...w };
+      free = true;
+    },
+    pos: () => p,
+    vel: () => v,
+    step(dt) {
+      if (!free) return;
+      v.y -= 9.81 * dt;
+      const prevY = p.y;
+      p = { x: p.x + v.x * dt, y: p.y + v.y * dt, z: p.z + v.z * dt };
+      // Crude rim: a ball crossing the rim plane off-centre (it would touch the ring) bounces
+      // up and away; a centred ball drops through.
+      for (const h of [attackHoop(0), attackHoop(1)]) {
+        const r = Math.hypot(p.x - h.x, p.z - h.z);
+        if (prevY >= h.y && p.y < h.y && v.y < 0 && r > 0.14 && r < 0.36) {
+          const ox = (p.x - h.x) / (r || 1);
+          const oz = (p.z - h.z) / (r || 1);
+          v = { x: ox * 2.2, y: 2.5, z: oz * 2.2 };
+        }
+      }
+      if (p.y < 0.12 && v.y < 0) {
+        p.y = 0.12;
+        v = { x: v.x * 0.8, y: -v.y * 0.7, z: v.z * 0.8 };
+      }
+    },
+  };
+}
+
+test('launchVelocity lands on the target after T seconds', () => {
+  const p = { x: 5, y: 2.5, z: 1 };
+  const t = { x: 12.7, y: 3.05, z: 0 };
+  const T = 1.2;
+  const v = launchVelocity(p, t, T);
+  expect(p.x + v.x * T).toBeCloseTo(t.x, 6);
+  expect(p.y + v.y * T - 0.5 * 9.81 * T * T).toBeCloseTo(t.y, 6);
+});
+
+test('three-point zone', () => {
+  const hoop = attackHoop(0);
+  expect(isThree(hoop.x - 8, 0, hoop)).toBe(true);
+  expect(isThree(hoop.x - 4, 0, hoop)).toBe(false);
+  expect(isThree(hoop.x - 0.5, 6.9, hoop)).toBe(true); // corner
+  expect(hoop.y).toBe(HOOP.rimHeightM);
+});
+
+test('a full game runs, both teams score and the clock reaches the end', () => {
+  const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed: 3 });
+  const dt = 1 / 120;
+  for (let i = 0; i < 120 * 60 * 60 && m.phase !== 'final'; i++) m.step(dt);
+  expect(m.quarter).toBeGreaterThanOrEqual(4);
+  expect(m.score[0]).toBeGreaterThan(50);
+  expect(m.score[1]).toBeGreaterThan(50);
+  for (const p of m.players) {
+    expect(Number.isFinite(p.x) && Number.isFinite(p.z)).toBe(true);
+  }
+  const fga = m.players.reduce((s, p) => s + p.stats.fga, 0);
+  const reb = m.players.reduce((s, p) => s + p.stats.reb, 0);
+  expect(fga).toBeGreaterThan(30);
+  expect(reb).toBeGreaterThan(5);
+});
