@@ -44,14 +44,20 @@ function hslToHex(h: number, s: number, l: number): string {
 }
 
 function woodLayer(widthPx: number, heightPx: number): string {
-  const tex = resolve(root, 'assets/textures/maple_albedo.png');
+  const tex = resolve(root, 'assets/textures/maple_albedo.jpg');
   if (existsSync(tex)) {
-    const href = `data:image/png;base64,${readFileSync(tex).toString('base64')}`;
-    const tile = 2 * PX_PER_M; // texture covers 2 m x 2 m
+    const href = `data:image/jpeg;base64,${readFileSync(tex).toString('base64')}`;
+    // ambientCG WoodFloor051 has ~22 strips per tile; NBA maple strips are 57 mm wide.
+    // Integer pixel tile: a fractional size leaves visible seams between repeats.
+    const tile = Math.round(22 * 0.057 * PX_PER_M);
     return [
       `<defs><pattern id="wood" patternUnits="userSpaceOnUse" width="${tile}" height="${tile}">`,
-      `<image href="${href}" width="${tile}" height="${tile}"/></pattern></defs>`,
-      `<rect x="0" y="0" width="${widthPx}" height="${heightPx}" fill="url(#wood)"/>`,
+      `<image href="${href}" width="${tile}" height="${tile}"/></pattern>`,
+      // The source is a browner oak-like tone; lift it toward pale, warm maple.
+      `<filter id="maple" x="0" y="0" width="100%" height="100%"><feComponentTransfer>`,
+      `<feFuncR type="linear" slope="1.30" intercept="0.06"/><feFuncG type="linear" slope="1.30" intercept="0.03"/><feFuncB type="linear" slope="1.15" intercept="0.0"/>`,
+      `</feComponentTransfer></filter></defs>`,
+      `<rect x="0" y="0" width="${widthPx}" height="${heightPx}" fill="url(#wood)" filter="url(#maple)"/>`,
     ].join('');
   }
   // Procedural maple: 57 mm strips running along the court length, staggered board joints.
