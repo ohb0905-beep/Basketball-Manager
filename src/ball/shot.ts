@@ -24,8 +24,9 @@ export function shotVelocity(forward: V3, charge: number): V3 {
   return { x: speed * c * hx, y: speed * Math.sin(pitch), z: speed * c * hz };
 }
 
-/** Where the ball sits in the hands: in front of and slightly below the eye. Far enough
- * forward (0.55 m) that the ball (r 0.12) clears the player capsule (r 0.3). */
+/** Where the ball sits in the hands: in front of and below the eye (chest/chin height, so it
+ * frames the bottom of the view instead of covering the crosshair). Far enough forward
+ * (0.55 m) that the ball (r 0.12) clears the player capsule (r 0.3). */
 export function releasePoint(eye: THREE.Vector3, forward: THREE.Vector3): THREE.Vector3 {
-  return eye.clone().addScaledVector(forward, 0.55).add(new THREE.Vector3(0, -0.1, 0));
+  return eye.clone().addScaledVector(forward, 0.55).add(new THREE.Vector3(0, -0.32, 0));
 }
