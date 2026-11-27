@@ -4,7 +4,11 @@ param(
   [Parameter(Mandatory)] [string]$Video,
   [Parameter(Mandatory)] [string]$Work,
   [int]$TargetFrames = 400,
-  [int]$MaxMapperSeconds = 1200
+  [int]$MaxMapperSeconds = 1200,
+  [double]$Start = 0,          # seconds into the video
+  [double]$Duration = 0,       # 0 = to the end
+  [int]$Width = 1280,
+  [double]$Fps = 0             # 0 = derive from TargetFrames
 )
 # 'Continue': COLMAP logs to stderr, which PowerShell 5.1 would treat as a fatal error under 'Stop'
 $ErrorActionPreference = 'Continue'
@@ -13,8 +17,9 @@ $img = Join-Path $Work 'images'
 New-Item -ItemType Directory -Force $img, (Join-Path $Work 'sparse') | Out-Null
 
 $dur = [double](ffprobe -v error -show_entries format=duration -of csv=p=0 $Video)
-$fps = [math]::Min(3, [math]::Max(0.5, $TargetFrames / $dur))
-ffmpeg -v error -y -i $Video -vf "fps=$fps,scale=1280:-2" -q:v 2 (Join-Path $img 'f_%05d.jpg')
+if ($Duration -le 0) { $Duration = $dur - $Start }
+$fps = if ($Fps -gt 0) { $Fps } else { [math]::Min(3, [math]::Max(0.5, $TargetFrames / $Duration)) }
+ffmpeg -v error -y -ss $Start -t $Duration -i $Video -vf "fps=$fps,scale=${Width}:-2" -q:v 2 (Join-Path $img 'f_%05d.jpg')
 $n = (Get-ChildItem $img -Filter *.jpg).Count
 
 $db = Join-Path $Work 'db.db'
