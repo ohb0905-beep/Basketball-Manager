@@ -1,20 +1,20 @@
 {
-  "_reference": "Transcribed by eye from the Chase Center centre-court view (IOMEDIA Virtual Venue, viewed only) and broadcast stills. Positions in court metres; +Z is the scorer's-table side.",
+  "_reference": "Transcribed by eye from the Chase Center centre-court view (IOMEDIA Virtual Venue, viewed only) and broadcast stills. Positions in court metres; +Z is the scorer's-table side. Orientation rule: lettering reads upright for a viewer standing on the court looking toward it (letter tops point away from centre court); the centre logo reads upright from the main broadcast side (-Z). In SVG, rotation 0 puts letter tops toward -Z.",
   "woodTint": "#ffffff",
   "paintColor": "#ffc72c",
   "lineColor": "#1d428a",
   "apronColor": "#ffc72c",
-  "centerLogo": { "file": "warriors_primary.svg", "xM": 0, "zM": 0, "widthM": 3.3, "rotationDeg": 0 },
+  "centerLogo": { "file": "warriors_primary.svg", "xM": 0, "zM": 0, "widthM": 3.3, "rotationDeg": 180 },
   "texts": [
-    { "text": "WARRIORS", "xM": -15.3, "zM": 0, "heightM": 0.75, "color": "#1d428a", "font": "Arial Black", "rotationDeg": 90, "italic": true, "letterSpacingM": 0.12 },
-    { "text": "WARRIORS", "xM": 15.3, "zM": 0, "heightM": 0.75, "color": "#1d428a", "font": "Arial Black", "rotationDeg": -90, "italic": true, "letterSpacingM": 0.12 },
-    { "text": "CENTER", "xM": 1.55, "zM": 6.35, "heightM": 0.5, "color": "#1d428a", "font": "Arial Black", "rotationDeg": 0, "italic": true, "letterSpacingM": 0.1 },
-    { "text": "CENTER", "xM": -1.55, "zM": -6.35, "heightM": 0.5, "color": "#1d428a", "font": "Arial Black", "rotationDeg": 180, "italic": true, "letterSpacingM": 0.1 },
-    { "text": "WARRIORS.COM", "xM": -3.0, "zM": 8.05, "heightM": 0.22, "color": "#1d428a", "font": "Arial Black", "rotationDeg": 0, "italic": true, "letterSpacingM": 0.03 }
+    { "text": "WARRIORS", "xM": -15.3, "zM": 0, "heightM": 0.75, "color": "#1d428a", "font": "Arial Black", "rotationDeg": -90, "italic": true, "letterSpacingM": 0.12 },
+    { "text": "WARRIORS", "xM": 15.3, "zM": 0, "heightM": 0.75, "color": "#1d428a", "font": "Arial Black", "rotationDeg": 90, "italic": true, "letterSpacingM": 0.12 },
+    { "text": "CENTER", "xM": -1.55, "zM": 6.35, "heightM": 0.5, "color": "#1d428a", "font": "Arial Black", "rotationDeg": 180, "italic": true, "letterSpacingM": 0.1 },
+    { "text": "CENTER", "xM": 1.55, "zM": -6.35, "heightM": 0.5, "color": "#1d428a", "font": "Arial Black", "rotationDeg": 0, "italic": true, "letterSpacingM": 0.1 },
+    { "text": "WARRIORS.COM", "xM": 3.0, "zM": 8.05, "heightM": 0.22, "color": "#1d428a", "font": "Arial Black", "rotationDeg": 180, "italic": true, "letterSpacingM": 0.03 }
   ],
   "logos": [
-    { "file": "chase_logo_2007.svg", "xM": -1.35, "zM": 6.35, "widthM": 2.6, "rotationDeg": 0 },
-    { "file": "chase_logo_2007.svg", "xM": 1.35, "zM": -6.35, "widthM": 2.6, "rotationDeg": 180 },
-    { "file": "nba_logo.svg", "xM": 3.2, "zM": 7.05, "widthM": 0.55, "rotationDeg": 0 }
+    { "file": "chase_logo_2007.svg", "xM": 1.35, "zM": 6.35, "widthM": 2.6, "rotationDeg": 180 },
+    { "file": "chase_logo_2007.svg", "xM": -1.35, "zM": -6.35, "widthM": 2.6, "rotationDeg": 0 },
+    { "file": "nba_logo.svg", "xM": -3.2, "zM": 7.05, "widthM": 0.55, "rotationDeg": 180 }
   ]
 }
