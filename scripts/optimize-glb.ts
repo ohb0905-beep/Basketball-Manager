@@ -19,7 +19,7 @@ const io = new NodeIO()
   .registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
 
 const doc = await io.read(src);
-await doc.transform(dedup(), prune({ keepExtras: true, keepLeaves: true }), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
+await doc.transform(dedup(), prune({ keepExtras: true, keepLeaves: true, keepAttributes: true }), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
 mkdirSync(dirname(dst), { recursive: true });
 await io.write(dst, doc);
 console.log(`wrote ${dst}`);

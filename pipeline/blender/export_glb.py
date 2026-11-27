@@ -23,6 +23,7 @@ bpy.ops.export_scene.gltf(
     export_texcoords=True,
     export_normals=True,
     export_materials="EXPORT",
+    export_unused_textures=True,  # keeps the Lightmap UV (TEXCOORD_1); see light_bake.py
     export_lights=False,
     export_cameras=False,
 )

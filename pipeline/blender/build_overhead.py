@@ -127,9 +127,13 @@ def ribbon(name, d, y0, y1):
     return obj
 
 
-su = BOWL["suites"]
 upper = next(l for l in BOWL["levels"] if l["name"] == "Upper")
-ribbon("LEDRing_Lower", su["innerOffsetM"] - 0.05, su["bottomM"] + 0.1, su["bottomM"] + 0.9)
+lower = next(l for l in BOWL["levels"] if l["name"] == "Lower")
+# Lower ribbon sits on the wall behind the lower bowl's last row (the club-level fascia);
+# anything further out is hidden behind that wall from the court.
+lower_back_d = lower["innerOffsetM"] + lower["rows"] * lower["rowDepthM"]
+lower_top_y = lower["firstRowHeightM"] + lower["rows"] * lower["rowDepthM"] * math.tan(math.radians(lower["rakeDeg"]))
+ribbon("LEDRing_Lower", lower_back_d - 0.05, lower_top_y + 1.2, lower_top_y + 2.0)
 ribbon("LEDRing_Upper", upper["innerOffsetM"] - 0.05, upper["firstRowHeightM"] - 1.0, upper["firstRowHeightM"] - 0.2)
 
 # --- Ceiling, outer wall, truss, light fixtures ------------------------------------

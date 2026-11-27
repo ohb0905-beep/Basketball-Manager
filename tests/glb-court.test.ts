@@ -29,6 +29,14 @@ test('rim inner diameter 0.457', async () => {
   expect(inner).toBeCloseTo(HOOP.rimInnerDiameterM, 2);
 });
 
+test('net hangs under the rim: rim-sized at the top, about 0.45 m long', async () => {
+  const b = nodeWorldBounds(await loadGlb(), 'Net_home');
+  expect(b.max[0] - b.min[0]).toBeLessThan(HOOP.rimInnerDiameterM + 0.03);
+  expect(b.max[2] - b.min[2]).toBeLessThan(HOOP.rimInnerDiameterM + 0.03);
+  expect(b.max[1] - b.min[1]).toBeCloseTo(0.45, 1);
+  expect(b.max[1]).toBeLessThanOrEqual(HOOP.rimHeightM + 0.01);
+});
+
 test('backboard bottom at 2.90 and face 1.22 from baseline', async () => {
   const doc = await loadGlb();
   const home = nodeWorldBounds(doc, 'Backboard_home');

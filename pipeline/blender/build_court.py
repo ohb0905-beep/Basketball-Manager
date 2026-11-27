@@ -41,10 +41,13 @@ surround = c.box("Floor_Surround", (0, -0.03, 0), (70, 0.05, 56), court_col, c.m
 
 # --- Hoops -------------------------------------------------------------------
 rim_mat = c.material("Rim", c.hex_color("#e8541e"), roughness=0.35, metallic=0.6)
-glass_mat = c.material("Backboard_Glass", (0.9, 0.95, 0.97), roughness=0.05, alpha=0.25)
+glass_mat = c.material("Backboard_Glass", (0.9, 0.95, 0.97), roughness=0.05, alpha=0.18)
 pad_mat = c.material("Stanchion_Pad", c.hex_color("#1d428a"), roughness=0.6)
 steel_mat = c.material("Stanchion_Steel", c.hex_color("#202226"), roughness=0.4, metallic=0.8)
-net_mat = c.material("Net", (0.95, 0.95, 0.95), roughness=0.9, alpha=0.7)
+net_mat = c.material("Net", (0.95, 0.95, 0.95), roughness=0.9, alpha=0.55)
+line_mat = c.material("Backboard_Lines", (0.92, 0.92, 0.92), roughness=0.4)
+for m in (glass_mat, net_mat):
+    m.surface_render_method = "BLENDED"  # exported as glTF alphaMode BLEND
 
 rim_center_r = HOOP["rimInnerDiameterM"] / 2 + HOOP["rimTubeRadiusM"]
 for side, s in (("home", -1), ("away", 1)):
@@ -58,6 +61,25 @@ for side, s in (("home", -1), ("away", 1)):
     face_x = base_x + inward * HOOP["backboardFromBaselineM"]
     bb_cy = HOOP["backboardBottomM"] + HOOP["backboardHeightM"] / 2
     board = c.box(f"Backboard_{side}", (face_x - inward * t / 2, bb_cy, 0), (t, HOOP["backboardHeightM"], HOOP["backboardWidthM"]), hoop_col, glass_mat)
+
+    # White border and shooter's square (24" x 18", bottom edge level with the rim) on the face.
+    lw, lx = 0.05, face_x + inward * 0.004
+    bw, bh, bb = HOOP["backboardWidthM"], HOOP["backboardHeightM"], HOOP["backboardBottomM"]
+    sq_w, sq_h, sq_b = 0.61, 0.46, HOOP["rimHeightM"]
+    bars = [
+        ((lx, bb + bh - lw / 2, 0), (0.006, lw, bw)), ((lx, bb + lw / 2, 0), (0.006, lw, bw)),
+        ((lx, bb + bh / 2, bw / 2 - lw / 2), (0.006, bh, lw)), ((lx, bb + bh / 2, -bw / 2 + lw / 2), (0.006, bh, lw)),
+        ((lx, sq_b + sq_h - lw / 2, 0), (0.006, lw, sq_w)), ((lx, sq_b + lw / 2, 0), (0.006, lw, sq_w)),
+        ((lx, sq_b + sq_h / 2, sq_w / 2 - lw / 2), (0.006, sq_h, lw)), ((lx, sq_b + sq_h / 2, -sq_w / 2 + lw / 2), (0.006, sq_h, lw)),
+    ]
+    frame_parts = [c.box(f"_bbline_{side}_{i}", ctr, ext, hoop_col, line_mat) for i, (ctr, ext) in enumerate(bars)]
+    bpy.ops.object.select_all(action="DESELECT")
+    for p in frame_parts:
+        p.select_set(True)
+    bpy.context.view_layer.objects.active = frame_parts[0]
+    bpy.ops.object.join()
+    frame = frame_parts[0]
+    frame.name = frame.data.name = f"BackboardLines_{side}"
 
     bpy.ops.mesh.primitive_torus_add(major_radius=rim_center_r, minor_radius=HOOP["rimTubeRadiusM"], major_segments=48, minor_segments=8, location=B(hc["x"], hc["y"], hc["z"]))
     rim = bpy.context.active_object
@@ -89,7 +111,7 @@ for side, s in (("home", -1), ("away", 1)):
     bpy.ops.object.join()
     stanchion = parts[0]
 
-    for child in (board, rim, net, stanchion, bpy.data.objects[f"RimBracket_{side}"]):
+    for child in (board, frame, rim, net, stanchion, bpy.data.objects[f"RimBracket_{side}"]):
         c.parent(child, hoop)
 
     c.collider_box(f"Collider_Stanchion_{side}", (base_x + s * 1.35, 1.25, 0), (2.7, 2.5, 1.1), coll_col)

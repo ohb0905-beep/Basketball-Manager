@@ -1,7 +1,7 @@
 // Renders the court artwork to public/assets/court/court_albedo.png.
 // Wood: tiles assets/textures/maple_albedo.png when present, otherwise a
 // procedural maple-strip floor (seeded, so the output is reproducible).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
@@ -94,3 +94,9 @@ const out = resolve(root, 'public/assets/court/court_albedo.png');
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, png);
 console.log(`wrote ${out} (${fullW}x${fullH}, ${(png.length / 1e6).toFixed(1)} MB)`);
+
+// The web app tiles the wood's roughness/normal detail over the floor at runtime.
+for (const f of ['maple_roughness.jpg', 'maple_normal.jpg']) {
+  const src = resolve(root, 'assets/textures', f);
+  if (existsSync(src)) copyFileSync(src, resolve(dirname(out), f));
+}
