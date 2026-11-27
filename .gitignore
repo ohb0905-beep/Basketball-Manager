@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.superpowers/
+capture/videos/
+capture/sheets/
+tools/colmap/
+tools/colmap.zip
+pipeline/out/
+*.blend1
