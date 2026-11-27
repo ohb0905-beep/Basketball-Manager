@@ -56,9 +56,10 @@ export function buildCourtSvg(
     const halfLane = COURT.laneWidthM / 2;
 
     // Paint first so the lines sit on top of it.
-    out.push(
-      `<rect data-id="lane-${side}" x="${X(Math.min(baseX, ftX))}" y="${Y(-halfLane)}" width="${P(COURT.ftLineFromBaselineM)}" height="${P(COURT.laneWidthM)}" fill="${design.paintColor}" fill-opacity="${paintOpacity}" style="mix-blend-mode:multiply" stroke="${design.lineColor}" stroke-width="${lw}"/>`,
-    );
+    const laneBox = `x="${X(Math.min(baseX, ftX))}" y="${Y(-halfLane)}" width="${P(COURT.ftLineFromBaselineM)}" height="${P(COURT.laneWidthM)}"`;
+    // Fill is multiplied over the wood like stain; the outline is plain paint on top.
+    out.push(`<rect data-id="lane-${side}" ${laneBox} fill="${design.paintColor}" fill-opacity="${paintOpacity}" style="mix-blend-mode:multiply"/>`);
+    out.push(`<rect data-id="lane-outline-${side}" ${laneBox} ${stroke}/>`);
     out.push(`<line data-id="baseline-${side}" x1="${X(baseX)}" y1="${Y(-W / 2)}" x2="${X(baseX)}" y2="${Y(W / 2)}" ${stroke}/>`);
 
     // Free-throw circle: solid half toward centre court, dashed half inside the lane.

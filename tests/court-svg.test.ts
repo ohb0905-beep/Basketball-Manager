@@ -68,6 +68,14 @@ test('lane rectangle is 4.88m wide and 5.79m long', () => {
   expect(num(lane, 'x')).toBeCloseTo(200, 0);
 });
 
+test('lane outline is drawn in the line colour without blending', () => {
+  // The paint fill is multiplied over wood; the outline must not be, or it turns near-black.
+  const outline = el('lane-outline-home');
+  expect(outline).toMatch(/stroke="#1d428a"/);
+  expect(outline).not.toMatch(/mix-blend-mode/);
+  expect(el('lane-home')).not.toMatch(/stroke=/);
+});
+
 test('every LogoPlacement.file is embedded as an <image>', () => {
   for (const f of ['center.svg', 'nba.svg']) {
     expect(svg).toMatch(new RegExp(`<image[^>]*data-file="${f}"`));
