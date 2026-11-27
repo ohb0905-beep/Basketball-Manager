@@ -1,4 +1,4 @@
-import { COURT, HOOP, hoopCenter } from '../src/court/spec';
+import { ARENA, COURT, HOOP, hoopCenter } from '../src/court/spec';
 import { boundsOf, loadGlb, nodeWorldBounds, nodesMatching } from './helpers/glb';
 
 const L = COURT.lengthM;
@@ -45,6 +45,15 @@ test('backboard bottom at 2.90 and face 1.22 from baseline', async () => {
   expect(home.max[0]).toBeCloseTo(-L / 2 + HOOP.backboardFromBaselineM, 2); // court-facing side
   const away = nodeWorldBounds(doc, 'Backboard_away');
   expect(away.min[0]).toBeCloseTo(L / 2 - HOOP.backboardFromBaselineM, 2);
+});
+
+test('wall inner faces match ARENA.walkable (the ball respawn box)', async () => {
+  const doc = await loadGlb();
+  const wb = (n: string) => nodeWorldBounds(doc, n);
+  expect(wb('Collider_Wall_N').min[2]).toBeCloseTo(ARENA.walkable.zMax, 2);
+  expect(wb('Collider_Wall_S').max[2]).toBeCloseTo(ARENA.walkable.zMin, 2);
+  expect(wb('Collider_Wall_E').min[0]).toBeCloseTo(ARENA.walkable.xMax, 2);
+  expect(wb('Collider_Wall_W').max[0]).toBeCloseTo(ARENA.walkable.xMin, 2);
 });
 
 test('walkable area is enclosed by Collider_* boxes on all four sides', async () => {

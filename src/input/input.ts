@@ -43,9 +43,12 @@ export function createInput(canvas: HTMLCanvasElement): {
     keys.clear();
     syncMove();
     state.fireDown = false;
+    // Alt+Tab can blur before pointerlockchange arrives: cancel a charging shot now.
+    lostCbs.forEach((cb) => cb());
   });
 
-  canvas.addEventListener('click', () => {
+  // Listen on the document: the start overlay covers the canvas, so clicks land on it.
+  document.addEventListener('click', () => {
     if (!isLocked()) void canvas.requestPointerLock();
   });
   document.addEventListener('pointerlockchange', () => {

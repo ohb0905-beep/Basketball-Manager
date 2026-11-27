@@ -8,3 +8,4 @@ tools/colmap.zip
 pipeline/out/
 *.blend1
 public/assets/
+__pycache__/

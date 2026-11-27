@@ -24,9 +24,13 @@ export function shotVelocity(forward: V3, charge: number): V3 {
   return { x: speed * c * hx, y: speed * Math.sin(pitch), z: speed * c * hz };
 }
 
-/** Where the ball sits in the hands: in front of and below the eye (chest/chin height, so it
- * frames the bottom of the view instead of covering the crosshair). Far enough forward
- * (0.55 m) that the ball (r 0.12) clears the player capsule (r 0.3). */
+/** Where the ball sits in the hands: 0.55 m ahead along the *horizontal* facing and 0.32 m
+ * below the eye (chest height, framing the bottom of the view). Using the flat facing keeps
+ * the ball (r 0.12) clear of the player capsule (r 0.3) at any pitch, so a shot released
+ * while looking down never starts inside the player. */
 export function releasePoint(eye: THREE.Vector3, forward: THREE.Vector3): THREE.Vector3 {
-  return eye.clone().addScaledVector(forward, 0.55).add(new THREE.Vector3(0, -0.32, 0));
+  const flat = new THREE.Vector3(forward.x, 0, forward.z);
+  if (flat.lengthSq() < 1e-8) flat.set(0, 0, 1);
+  flat.normalize();
+  return eye.clone().addScaledVector(flat, 0.55).add(new THREE.Vector3(0, -0.32, 0));
 }

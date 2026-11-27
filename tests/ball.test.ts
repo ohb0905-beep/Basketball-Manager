@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createBall } from '../src/ball/ball';
-import { BALL, COURT, HOOP, hoopCenter, type Side } from '../src/court/spec';
+import { ARENA, BALL, COURT, HOOP, hoopCenter, type Side } from '../src/court/spec';
+import { createPlayer } from '../src/player/controller';
 import type { InputState } from '../src/input/input';
 import { STEP_SEC, addBallBody, createPhysics, type Physics } from '../src/physics/world';
 import type { Player } from '../src/player/controller';
@@ -105,6 +106,50 @@ test('respawns ball that left the arena', async () => {
   ball.body.setTranslation({ x: 0, y: 5, z: 25 }, true);
   ball.update(STEP_SEC, idle());
   expect(ball.state).toBe('held');
+});
+
+test('holding the ball while looking down does not push the player', async () => {
+  const physics = await world();
+  const player = createPlayer(physics, new THREE.Vector3(0, 0, -5));
+  const ball = createBall(physics, player);
+  const input = { ...idle(), move: { x: 0, z: 1 }, yaw: 0, pitch: -0.8 }; // walk toward +Z looking ~45 deg down
+  const z0 = player.eye().z;
+  simulate(physics, 1.0, () => {
+    player.update(STEP_SEC, input);
+    ball.update(STEP_SEC, input);
+  });
+  expect(player.eye().z - z0).toBeGreaterThan(3.5); // ~4 m/s walk, not shoved backward
+});
+
+test('ball that lands behind a wall returns within 2 s', async () => {
+  const physics = await world();
+  const ball = createBall(physics, fakePlayer(new THREE.Vector3(0, 1.75, 0), new THREE.Vector3(0, 0, 1)));
+  ball.update(STEP_SEC, { ...idle(), fireDown: true });
+  ball.update(STEP_SEC, idle());
+  ball.body.setTranslation({ x: 0, y: 1.0, z: ARENA.walkable.zMax + 1.5 }, true); // over the stands
+  ball.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  simulate(physics, 2.0, () => ball.update(STEP_SEC, idle()));
+  expect(ball.state).toBe('held');
+});
+
+test('the ball flies over the player-only walls instead of bouncing off them', async () => {
+  const physics = await world();
+  const body = addBallBody(physics, { x: 0, y: 1.5, z: ARENA.walkable.zMax - 1.5 });
+  body.setLinvel({ x: 0, y: 0, z: 6 }, true);
+  simulate(physics, 0.6);
+  expect(body.translation().z).toBeGreaterThan(ARENA.walkable.zMax + 1.0);
+});
+
+test('max-power shot into the front of the rim does not tunnel', async () => {
+  const physics = await world();
+  const hc = hoopCenter('home');
+  const ringR = HOOP.rimInnerDiameterM / 2 + HOOP.rimTubeRadiusM;
+  // Start just in front of the rim so gravity can't drop the ball under it before contact.
+  const body = addBallBody(physics, { x: hc.x + 0.8, y: hc.y, z: 0 });
+  body.setLinvel({ x: -12, y: 0, z: 0 }, true);
+  let minX = Infinity;
+  simulate(physics, 0.6, () => (minX = Math.min(minX, body.translation().x)));
+  expect(minX).toBeGreaterThan(hc.x + ringR - R - 0.02); // stopped at the front tube
 });
 
 test('E picks up a loose ball within 2 m', async () => {

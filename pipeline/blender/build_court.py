@@ -131,9 +131,10 @@ for side, s in (("home", -1), ("away", 1)):
     c.collider_box(f"Collider_Bench_{side}", (cx, 0.6, W / 2 + 2.7), (6.7, 1.2, 0.9), coll_col)
 
 # --- Walkable-area walls ---------------------------------------------------------
-north_z = W / 2 + 3.2  # bench side: room for table and benches
-south_z = W / 2 + 2.4
-end_x = L / 2 + 2.7
+WALK = S["ARENA"]["walkable"]  # shared with the web app's ball-respawn box
+north_z = WALK["zMax"]  # bench side: room for table and benches
+south_z = -WALK["zMin"]
+end_x = WALK["xMax"]
 c.collider_box("Collider_Wall_N", (0, 1.5, north_z + 0.5), (2 * end_x + 2, 3.0, 1.0), coll_col)
 c.collider_box("Collider_Wall_S", (0, 1.5, -south_z - 0.5), (2 * end_x + 2, 3.0, 1.0), coll_col)
 c.collider_box("Collider_Wall_E", (end_x + 0.5, 1.5, (north_z - south_z) / 2), (1.0, 3.0, north_z + south_z + 2), coll_col)

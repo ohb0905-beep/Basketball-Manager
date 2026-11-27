@@ -2,7 +2,7 @@
 // picked up with E, recalled with R, and auto-respawned when out of reach.
 import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { BALL, HOOP, hoopCenter, type Side } from '../court/spec';
+import { ARENA, BALL, HOOP, hoopCenter, type Side } from '../court/spec';
 import type { InputState } from '../input/input';
 import { addBallBody, type Physics } from '../physics/world';
 import type { Player } from '../player/controller';
@@ -27,6 +27,9 @@ const BACKSPIN = 15; // rad/s
 const STUCK_HEIGHT = 3.2;
 const STUCK_SEC = 3;
 const OUT = { y: -1, x: 30, z: 22 };
+/** Seconds the ball may spend beyond the player walls (over the stands) before respawning. */
+const OUTSIDE_SEC = 1.0;
+const WALK = ARENA.walkable;
 
 export function createBall(physics: Physics, player: Player, opts: { onScore?: (side: Side) => void } = {}): Ball {
   const { rapier } = physics;
@@ -39,7 +42,9 @@ export function createBall(physics: Physics, player: Player, opts: { onScore?: (
   let holdMs = 0;
   let ignoreUntilRelease = false;
   let stuckSec = 0;
+  let outsideSec = 0;
   let prevY = body.translation().y;
+  const collider = body.collider(0);
   const scoredLatch: Record<Side, boolean> = { home: false, away: false };
   const hoops = { home: hoopCenter('home'), away: hoopCenter('away') };
   const rimInner = HOOP.rimInnerDiameterM / 2;
@@ -49,7 +54,9 @@ export function createBall(physics: Physics, player: Player, opts: { onScore?: (
     charging = false;
     holdMs = 0;
     stuckSec = 0;
+    outsideSec = 0;
     scoredLatch.home = scoredLatch.away = false;
+    collider.setEnabled(false); // a held ball touches nothing
     body.setBodyType(rapier.RigidBodyType.KinematicPositionBased, true);
     body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     body.setAngvel({ x: 0, y: 0, z: 0 }, true);
@@ -64,6 +71,7 @@ export function createBall(physics: Physics, player: Player, opts: { onScore?: (
     const p = releasePoint(player.eye(), fwd);
     body.setBodyType(rapier.RigidBodyType.Dynamic, true);
     body.setTranslation(p, true);
+    collider.setEnabled(true);
     body.setLinvel(shotVelocity(fwd, charge), true);
     // Backspin: spin about the shooter's right axis so the ball's top moves backward.
     const right = new THREE.Vector3(fwd.x, 0, fwd.z).normalize().cross(new THREE.Vector3(0, 1, 0)).normalize();
@@ -110,8 +118,10 @@ export function createBall(physics: Physics, player: Player, opts: { onScore?: (
         }
         prevY = p.y;
 
-        if (p.y < OUT.y || Math.abs(p.x) > OUT.x || Math.abs(p.z) > OUT.z) {
-          toHands();
+        const outside = p.x < WALK.xMin || p.x > WALK.xMax || p.z < WALK.zMin || p.z > WALK.zMax;
+        outsideSec = outside ? outsideSec + dt : 0;
+        if (p.y < OUT.y || Math.abs(p.x) > OUT.x || Math.abs(p.z) > OUT.z || outsideSec > OUTSIDE_SEC) {
+          toHands(); // gone into the stands (no colliders there) or out of the building
         } else {
           const still = Math.hypot(v.x, v.y, v.z) < 0.05;
           stuckSec = p.y > STUCK_HEIGHT && still ? stuckSec + dt : 0;

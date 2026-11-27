@@ -38,7 +38,13 @@
       "heightM": 14.53
     },
     "seatTarget": 18064,
-    "eyeHeightM": 1.75
+    "eyeHeightM": 1.75,
+    "walkable": {
+      "xMin": -17.025,
+      "xMax": 17.025,
+      "zMin": -10.02,
+      "zMax": 10.82
+    }
   },
   "hoopCenters": {
     "home": {

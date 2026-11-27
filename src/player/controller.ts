@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ARENA } from '../court/spec';
 import type { InputState } from '../input/input';
-import type { Physics } from '../physics/world';
+import { PLAYER_GROUPS, PLAYER_MOVE_FILTER, type Physics } from '../physics/world';
 
 export type Player = {
   update(dt: number, input: InputState): void;
@@ -22,7 +22,7 @@ export function createPlayer(physics: Physics, start: THREE.Vector3): Player {
   const { rapier, world } = physics;
   // Start a few cm up: beginning in exact contact lets the controller sink into the floor.
   const body = world.createRigidBody(rapier.RigidBodyDesc.kinematicPositionBased().setTranslation(start.x, start.y + HEIGHT / 2 + 0.05, start.z));
-  const collider = world.createCollider(rapier.ColliderDesc.capsule(HALF_SEGMENT, RADIUS), body);
+  const collider = world.createCollider(rapier.ColliderDesc.capsule(HALF_SEGMENT, RADIUS).setCollisionGroups(PLAYER_GROUPS), body);
   // No snap-to-ground: on Rapier 0.21 it pulled the capsule into the floor a few mm per frame.
   const controller = world.createCharacterController(OFFSET);
   controller.setApplyImpulsesToDynamicBodies(true);
@@ -51,7 +51,8 @@ export function createPlayer(physics: Physics, start: THREE.Vector3): Player {
         mz /= len;
       }
       vy -= GRAVITY * dt;
-      controller.computeColliderMovement(collider, { x: mx * speed * dt, y: vy * dt, z: mz * speed * dt });
+      // The sweep ignores the ball: a held or loose ball must never shove the player.
+      controller.computeColliderMovement(collider, { x: mx * speed * dt, y: vy * dt, z: mz * speed * dt }, undefined, PLAYER_MOVE_FILTER);
       const m = controller.computedMovement();
       if (controller.computedGrounded()) vy = 0;
       const p = body.translation();

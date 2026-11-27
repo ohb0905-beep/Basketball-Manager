@@ -142,11 +142,19 @@ let frames = 0;
 let last = performance.now();
 renderer.setAnimationLoop(() => {
   const dt = clock.getDelta();
-  stepper.advance(dt, () => {
-    player.update(STEP_SEC, input.state);
-    ball.update(STEP_SEC, input.state);
-    physics.step();
-  });
+  // Paused while the pointer is unlocked (Esc / start screen): no stepping, and since the
+  // clock is still read every frame, resuming never replays the paused time.
+  if (input.locked()) {
+    stepper.advance(dt, () => {
+      player.update(STEP_SEC, input.state);
+      ball.update(STEP_SEC, input.state);
+      physics.step();
+    });
+  } else {
+    // Zero-length updates keep the view direction and the ball's mesh in sync while paused.
+    player.update(0, input.state);
+    ball.update(0, input.state);
+  }
 
   camera.position.copy(player.eye());
   camera.lookAt(look.copy(camera.position).add(player.forward()));

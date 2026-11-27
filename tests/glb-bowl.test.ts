@@ -3,7 +3,7 @@ import { ARENA } from '../src/court/spec';
 import { boundsOf, loadGlb, nodesMatching } from './helpers/glb';
 
 // Inner faces of the walkable-area walls built in build_court.py.
-const WALK = { xMin: -17.03, xMax: 17.03, zMin: -10.02, zMax: 10.82 };
+const WALK = ARENA.walkable;
 
 function worldVertices(node: Node): number[][] {
   const mesh = node.getMesh();

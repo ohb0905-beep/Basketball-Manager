@@ -42,6 +42,14 @@ export const ARENA = {
   scoreboard: { widthM: 25.22, lengthM: 16.05, heightM: 14.53 },
   seatTarget: 18064,
   eyeHeightM: 1.75,
+  /** Inner faces of the player-only walls (court + apron + bench side). The ball respawns
+   * when it stays outside this box, since the stands themselves have no colliders. */
+  walkable: {
+    xMin: -(COURT.lengthM / 2 + 2.7),
+    xMax: COURT.lengthM / 2 + 2.7,
+    zMin: -(COURT.widthM / 2 + 2.4),
+    zMax: COURT.widthM / 2 + 3.2, // bench / scorer's-table side
+  },
 } as const;
 
 export type Side = 'home' | 'away';

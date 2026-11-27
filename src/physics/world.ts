@@ -5,6 +5,17 @@ import { BALL, HOOP, type Side } from '../court/spec';
 
 export const STEP_SEC = 1 / 120;
 
+/** Collision layers. Walls only stop the player (the ball flies over them into the stands
+ * and is respawned); the player's movement query ignores the ball. */
+export const LAYER = { WORLD: 0x1, WALL: 0x2, PLAYER: 0x4, BALL: 0x8 } as const;
+export const groups = (member: number, filter: number): number => (member << 16) | filter;
+export const PLAYER_GROUPS = groups(LAYER.PLAYER, LAYER.WORLD | LAYER.WALL | LAYER.BALL);
+/** What the character controller's sweep may hit: never the ball. */
+export const PLAYER_MOVE_FILTER = groups(LAYER.PLAYER, LAYER.WORLD | LAYER.WALL);
+const WORLD_GROUPS = groups(LAYER.WORLD, LAYER.PLAYER | LAYER.BALL);
+const WALL_GROUPS = groups(LAYER.WALL, LAYER.PLAYER);
+const BALL_GROUPS = groups(LAYER.BALL, LAYER.WORLD | LAYER.PLAYER);
+
 /** Fixed-timestep accumulator. Long frames (tab hidden, hitches) are clamped so the
  * simulation never tries to catch up seconds of time in one go. */
 export class FixedStepper {
@@ -44,7 +55,9 @@ export async function createPhysics(colliders: THREE.Mesh[], hoops: Record<Side,
   world.timestep = STEP_SEC;
 
   // Floor: top face at y = 0.
-  world.createCollider(RAPIER.ColliderDesc.cuboid(60, 0.5, 60).setTranslation(0, -0.5, 0).setRestitution(BALL.restitution).setFriction(0.7));
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(60, 0.5, 60).setTranslation(0, -0.5, 0).setRestitution(BALL.restitution).setFriction(0.7).setCollisionGroups(WORLD_GROUPS),
+  );
 
   const box = new THREE.Box3();
   const c = new THREE.Vector3();
@@ -54,7 +67,13 @@ export async function createPhysics(colliders: THREE.Mesh[], hoops: Record<Side,
     box.setFromObject(mesh);
     box.getCenter(c);
     box.getSize(h).multiplyScalar(0.5);
-    world.createCollider(RAPIER.ColliderDesc.cuboid(h.x, h.y, h.z).setTranslation(c.x, c.y, c.z).setFriction(0.5));
+    const isWall = mesh.name.startsWith('Collider_Wall');
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(h.x, h.y, h.z)
+        .setTranslation(c.x, c.y, c.z)
+        .setFriction(0.5)
+        .setCollisionGroups(isWall ? WALL_GROUPS : WORLD_GROUPS),
+    );
   }
 
   const rimHandles = new Set<number>();
@@ -80,7 +99,8 @@ export async function createPhysics(colliders: THREE.Mesh[], hoops: Record<Side,
           .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
           .setRestitution(BALL.rimRestitution)
           .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min)
-          .setFriction(0.4),
+          .setFriction(0.4)
+          .setCollisionGroups(WORLD_GROUPS),
       );
       rimHandles.add(col.handle);
     }
@@ -94,7 +114,8 @@ export async function createPhysics(colliders: THREE.Mesh[], hoops: Record<Side,
           .setTranslation(c.x, c.y, c.z)
           .setRestitution(BALL.backboardRestitution)
           .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min)
-          .setFriction(0.3),
+          .setFriction(0.3)
+          .setCollisionGroups(WORLD_GROUPS),
       );
     }
   }
@@ -111,7 +132,7 @@ export function addBallBody(physics: Physics, at: { x: number; y: number; z: num
     RAPIER.RigidBodyDesc.dynamic().setTranslation(at.x, at.y, at.z).setCcdEnabled(true).setAngularDamping(0.25),
   );
   world.createCollider(
-    RAPIER.ColliderDesc.ball(BALL.diameterM / 2).setMass(BALL.massKg).setRestitution(BALL.restitution).setFriction(0.7),
+    RAPIER.ColliderDesc.ball(BALL.diameterM / 2).setMass(BALL.massKg).setRestitution(BALL.restitution).setFriction(0.7).setCollisionGroups(BALL_GROUPS),
     body,
   );
   return body;
