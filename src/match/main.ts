@@ -142,7 +142,9 @@ const match = new Match(HOME, AWAY, ballBody, { seed: Math.floor(Math.random() *
 const teams = [HOME, AWAY] as const;
 const avatars = match.players.map((p) => {
   const t = teams[p.team];
-  const a = new Avatar(avatarAssets, { jersey: t.color, shorts: t.color, trim: t.trim }, p.def.skin, p.def.heightM);
+  // Vertical jump from the speed rating: ~0.9 m for an average athlete, ~1.05 m for the quickest.
+  const jumpM = 0.7 + (0.35 * p.def.r.speed) / 100;
+  const a = new Avatar(avatarAssets, { jersey: t.color, shorts: t.color, trim: t.trim }, p.def.skin, p.def.heightM, jumpM);
   // Players are not in the light bake: light them from the arena's environment map, with
   // their own intensity (a scene light would also re-light the baked court).
   a.root.traverse((o) => {

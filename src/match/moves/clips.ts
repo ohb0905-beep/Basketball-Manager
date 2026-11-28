@@ -742,21 +742,22 @@ const dunk: MoveDef = {
     {
       t: 0.64,
       pose: {
-        // Slam: both arms whip forward and down through the rim.
+        // Slam: arms come over the top at full stretch (aimed past what they reach, so the
+        // IK straightens them), hands on top of the ball pushing it down.
         hips: [0, 1.6, 0.12],
-        spine: [12, 0, 0],
+        spine: [4, 0, 0],
         head: [-4, 0, 0],
         travel: [0, 1.55],
         footR: [-0.16, 0.82, 1.35],
         footL: [0.16, 0.84, 1.31],
-        handR: [-0.13, 2.36, 0.56],
-        palmR: [0.6, -0.6, 0.4],
-        fingersR: [0, -0.5, 1],
-        elbowR: [-0.6, -0.4, -0.3],
-        handL: [0.13, 2.36, 0.56],
-        palmL: [-0.6, -0.6, 0.4],
-        fingersL: [0, -0.5, 1],
-        elbowL: [0.6, -0.4, -0.3],
+        handR: [-0.12, 2.85, 0.3],
+        palmR: [0.5, -0.7, 0.45],
+        fingersR: [0, -0.3, 1],
+        elbowR: [-0.6, -0.2, -0.4],
+        handL: [0.12, 2.85, 0.3],
+        palmL: [-0.5, -0.7, 0.45],
+        fingersL: [0, -0.3, 1],
+        elbowL: [0.6, -0.2, -0.4],
       },
     },
     {

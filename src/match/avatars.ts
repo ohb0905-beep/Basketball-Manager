@@ -12,6 +12,8 @@ import { MOVE_CLIPS, type MoveName } from './moves/clips';
 import { Rig, bakeClip, fillKeys, poseAt } from './moves/rig';
 
 export const MODEL_HEIGHT_M = 1.81;
+/** Ball centre at the slam: just over the front of the rim (rim 3.05 + ball radius + a little). */
+const DUNK_BALL_Y = 3.22;
 
 export type AvatarAssets = {
   template: THREE.Object3D;
@@ -20,6 +22,8 @@ export type AvatarAssets = {
   moves: Map<MoveName, THREE.AnimationClip>;
   /** Height of the ball (model scale) at the dunk's slam frame, to lift short dunkers to the rim. */
   dunkBallY: number;
+  /** How far the dunk clip itself raises the pelvis at the slam above standing (model scale). */
+  dunkRise: number;
   /** When each foot lands in the locomotion loops, as a fraction of the loop (for dribble rhythm). */
   strikes: Partial<Record<Clip, { r: number; l: number }>>;
 };
@@ -38,6 +42,7 @@ export async function loadAvatarAssets(base = '/assets/players/'): Promise<Avata
     if (m.name === 'SuperHero_Male') addKitAttribute(m);
   });
   const clips = new Map(anims.animations.map((c) => [c.name, c] as const));
+  lengthenArms(template, clips);
   const rig = new Rig(template);
   const anchor = new HandAnchor(rig.bones);
   const moves = new Map((Object.keys(MOVE_CLIPS) as MoveName[]).map((m) => [m, bakeClip(rig, m, MOVE_CLIPS[m].keys)] as const));
@@ -45,8 +50,27 @@ export async function loadAvatarAssets(base = '/assets/players/'): Promise<Avata
   const slam = dunk.ball.find(([, h]) => h === 'free')![0];
   rig.solve(poseAt(fillKeys(dunk.keys), slam));
   const dunkBallY = anchor.at('both')!.y;
+  const dunkRise = poseAt(fillKeys(dunk.keys), slam).hips[1] - 0.93;
   const strikes = footStrikes(rig.root, clips);
-  return { template, clips, moves, dunkBallY, strikes };
+  return { template, clips, moves, dunkBallY, dunkRise, strikes };
+}
+
+/**
+ * The character's arms are short for a basketball player: the upper arm is ~0.14 of its
+ * height where people's is ~0.19, the forearm a little short too (standing reach ~1.2x
+ * height, players ~1.33x). Lengthen them, in the rest pose and in the animation clips that
+ * key the bone offsets, so the skin stretches to match.
+ */
+const ARM_K: Record<string, number> = { lowerarm: 1.3, hand: 1.1 }; // offset of each bone from its parent
+function lengthenArms(template: THREE.Object3D, clips: Map<string, THREE.AnimationClip>) {
+  for (const s of ['l', 'r']) for (const [b, k] of Object.entries(ARM_K)) template.getObjectByName(`${b}_${s}`)!.position.multiplyScalar(k);
+  for (const c of clips.values()) {
+    for (const tr of c.tracks) {
+      const m = /^(lowerarm|hand)_[lr]\.position$/.exec(tr.name);
+      if (!m) continue;
+      for (let i = 0; i < tr.values.length; i++) tr.values[i] *= ARM_K[m[1]];
+    }
+  }
 }
 
 /** For each run/walk loop: the fraction of the loop where each foot is lowest (lands). */
@@ -164,7 +188,8 @@ export class Avatar {
   /** Where this frame's pose has the ball while dribbling (null when not). */
   private dribbleBall: THREE.Vector3 | null = null;
 
-  constructor(assets: AvatarAssets, kit: { jersey: string; shorts: string; trim: string }, skin: number, heightM: number) {
+  /** `jumpM`: the player's best vertical jump (m), which caps how high a dunk goes. */
+  constructor(assets: AvatarAssets, kit: { jersey: string; shorts: string; trim: string }, skin: number, heightM: number, jumpM = 0.9) {
     const body = SkeletonUtils.clone(assets.template);
     this.scale = heightM / MODEL_HEIGHT_M;
     body.scale.setScalar(this.scale);
@@ -178,8 +203,10 @@ export class Avatar {
     this.anchor = new HandAnchor(this.bones, this.scale, body);
     this.ik = new Rig(body, false); // still in the rest pose here
     this.strikes = assets.strikes;
-    // Our model's arms are short for a basketball player: lift dunkers so the ball clears the rim.
-    this.dunkLift = Math.max(0, 3.38 - assets.dunkBallY * this.scale);
+    // Lift dunkers whose slam leaves the ball short of the rim, but never past what their legs
+    // can do: the clip's own jump plus the lift stays within the player's vertical.
+    const need = DUNK_BALL_Y - assets.dunkBallY * this.scale;
+    this.dunkLift = THREE.MathUtils.clamp(need, 0, Math.max(0, jumpM - assets.dunkRise * this.scale));
     this.mixer = new THREE.AnimationMixer(body);
     for (const [name, clip] of assets.moves) {
       const a = this.mixer.clipAction(clip);
