@@ -146,3 +146,25 @@ describe('pick-and-roll and its coverages', () => {
     expect(r.caught).toBe(0);
   });
 });
+
+test('defenders box out when a shot goes up, and rebounds above the head are jumped for', () => {
+  const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed: 9 });
+  let shotTicks = 0;
+  let boxTicks = 0;
+  let jumps = 0;
+  const was = new Map<number, string>();
+  for (let i = 0; i < 120 * 60 * 20 && m.phase !== 'final'; i++) {
+    m.step(1 / 120);
+    if (m.phase === 'shot') {
+      shotTicks++;
+      if (m.players.some((p) => p.boxOut)) boxTicks++;
+      for (const p of m.players) if (p.boxOut) expect(p.team).not.toBe(m.offense);
+    }
+    for (const p of m.players) {
+      if (p.action === 'jump' && was.get(p.id) !== 'jump' && p.reach) jumps++;
+      was.set(p.id, p.action);
+    }
+  }
+  expect(boxTicks / shotTicks).toBeGreaterThan(0.5);
+  expect(jumps).toBeGreaterThan(5);
+});

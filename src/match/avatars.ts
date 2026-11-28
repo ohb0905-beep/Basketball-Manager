@@ -298,9 +298,11 @@ export class Avatar {
     if (moving && p.move === 'dunk') this.rimGrab(p);
     this.contestArm(p, dt);
     this.screenArms(p, dt);
+    this.boxOutArms(p, dt);
+    this.reboundHands(p, holding);
 
     // Dribbling: the hand rides the ball (IK on top of the clip).
-    const dribbling = holding && !moving && p.action !== 'pass';
+    const dribbling = holding && !moving && p.action !== 'pass' && p.action !== 'jump';
     if (dribbling && !this.dribbling) this.dribblePhase = 0; // the ball is in the hand now
     this.dribbling = dribbling;
     this.dribW += ((dribbling ? 1 : 0) - this.dribW) * Math.min(1, dt * 15);
@@ -314,6 +316,78 @@ export class Avatar {
     const arm = fwd.clone().addScaledVector(new THREE.Vector3(0, 1, 0), -0.1).normalize();
     this.aimArm('r', arm, fwd, this.armW);
     this.aimArm('l', arm, fwd, this.armW);
+  }
+
+  /** Both hands to a point (wrists placed so a ball would sit between the palms). */
+  private twoHands(at: THREE.Vector3, facing: number, w: number, spread = 0.13) {
+    const fwd = new THREE.Vector3(Math.sin(facing), 0, Math.cos(facing));
+    const up = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(fwd, up);
+    for (const [k, side] of [['r', 1], ['l', -1]] as const) {
+      const palm = right.clone().multiplyScalar(-side); // facing the ball between the hands
+      const toBall = at.clone().sub(this.bones[`upperarm_${k}`].getWorldPosition(new THREE.Vector3())).normalize();
+      const fingers = toBall.clone().addScaledVector(palm, -toBall.dot(palm)).normalize();
+      const wrist = at
+        .clone()
+        .addScaledVector(right, side * spread * this.scale)
+        .addScaledVector(fingers, -0.075 * this.scale);
+      const pole = right.clone().multiplyScalar(side).addScaledVector(up, -0.6);
+      const names = [`upperarm_${k}`, `lowerarm_${k}`, `hand_${k}`];
+      const before = names.map((n) => this.bones[n].quaternion.clone());
+      this.ik.reach(k, wrist, pole, fingers, palm, 0.15);
+      if (w < 0.999) names.forEach((n, i) => this.bones[n].quaternion.slerpQuaternions(before[i], this.bones[n].quaternion.clone(), w));
+      this.root.updateMatrixWorld(true);
+    }
+  }
+
+  /**
+   * Rebound: both hands go up to where the ball is taken, then pull it down under the chin
+   * (elbows out) for the landing. While it is in the air the ball sits between the hands.
+   */
+  private reboundBall: THREE.Vector3 | null = null;
+  private reboundHands(p: SimPlayer, holding: boolean) {
+    this.reboundBall = null;
+    if (p.action !== 'jump' || !p.reach || !holding) return;
+    const t = p.actionT;
+    const s = this.scale;
+    const fwd = new THREE.Vector3(Math.sin(p.facing), 0, Math.cos(p.facing));
+    const chin = this.root.position.clone().addScaledVector(fwd, 0.28 * s).setY(this.root.position.y + 1.42 * s);
+    // The grab point, but within reach of the shoulders.
+    const sh = this.bones.upperarm_r.getWorldPosition(new THREE.Vector3()).add(this.bones.upperarm_l.getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5);
+    const grab = new THREE.Vector3(p.reach.x, p.reach.y, p.reach.z);
+    const arm = 0.6 * s;
+    if (grab.distanceTo(sh) > arm) grab.copy(sh).addScaledVector(grab.clone().sub(sh).normalize(), arm);
+    const k = THREE.MathUtils.smoothstep(t, 0.15, 0.45);
+    const at = grab.lerp(chin, k);
+    const w = Math.min(1, t / 0.08) * (1 - THREE.MathUtils.smoothstep(t, 0.7, 0.8));
+    this.twoHands(at, p.facing, w, 0.13 + 0.03 * k);
+    // The ball was taken where the engine found it (often above these hands at take-off):
+    // it comes down into them over the first moments instead of jumping there.
+    const caught = THREE.MathUtils.smoothstep(t, 0, 0.2);
+    this.reboundBall = new THREE.Vector3(p.reach.x, p.reach.y, p.reach.z).lerp(at, caught);
+  }
+
+  /** Box-out: arms spread wide at the hips, elbows up and out, holding the space. */
+  private boxW = 0;
+  private boxOutArms(p: SimPlayer, dt: number) {
+    this.boxW += ((p.boxOut ? 1 : 0) - this.boxW) * Math.min(1, dt * 8);
+    if (this.boxW < 0.01) return;
+    const s = this.scale;
+    const fwd = new THREE.Vector3(Math.sin(p.facing), 0, Math.cos(p.facing));
+    const up = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(fwd, up);
+    for (const [k, side] of [['r', 1], ['l', -1]] as const) {
+      const wrist = this.root.position.clone().addScaledVector(right, side * 0.62 * s).addScaledVector(fwd, 0.05 * s).setY(this.root.position.y + 1.08 * s);
+      const fingers = right.clone().multiplyScalar(side).addScaledVector(up, 0.5).normalize();
+      const palm = fwd.clone().negate();
+      palm.addScaledVector(fingers, -palm.dot(fingers)).normalize();
+      const pole = right.clone().multiplyScalar(side).addScaledVector(up, 0.4).addScaledVector(fwd, -0.4);
+      const names = [`upperarm_${k}`, `lowerarm_${k}`, `hand_${k}`];
+      const before = names.map((n) => this.bones[n].quaternion.clone());
+      this.ik.reach(k, wrist, pole, fingers, palm);
+      if (this.boxW < 0.999) names.forEach((n, i) => this.bones[n].quaternion.slerpQuaternions(before[i], this.bones[n].quaternion.clone(), this.boxW));
+      this.root.updateMatrixWorld(true);
+    }
   }
 
   /** Setting a screen: wide, low, arms crossed in front of the hips (no hands out to hold). */
@@ -574,9 +648,9 @@ export class Avatar {
     return this.anchor.track(MOVE_CLIPS[p.move].ball, p.actionT, out);
   }
 
-  /** Where this player has the ball in this frame's pose: in a move, or dribbling (null if neither). */
+  /** Where this player has the ball in this frame's pose: in a move, dribbling, or a rebound in both hands. */
   heldBall(p: SimPlayer, out = new THREE.Vector3()): THREE.Vector3 | null {
-    return this.ballAnchor(p, out) ?? (this.dribbleBall ? out.copy(this.dribbleBall) : null);
+    return this.ballAnchor(p, out) ?? (this.dribbleBall ? out.copy(this.dribbleBall) : this.reboundBall ? out.copy(this.reboundBall) : null);
   }
 
   /** Ball centre in one hand's palm, from the current pose. */

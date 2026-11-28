@@ -159,6 +159,10 @@ export type SimPlayer = {
    * for a closeout with a hand up.
    */
   contest: { of: number; aim: V3; jumpAt: number | null } | null;
+  /** Boxing out (a shot is up and this defender has his man sealed behind him). */
+  boxOut: boolean;
+  /** Where the ball was taken on a rebound jump (action 'jump'), for the hands. */
+  reach: V3 | null;
 };
 
 export type Phase = 'tipoff' | 'advance' | 'half' | 'shot' | 'loose' | 'made' | 'dead' | 'break' | 'final';
@@ -316,6 +320,8 @@ export class Match {
           urgency: 1,
           stats: { pts: 0, reb: 0, ast: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, stl: 0, tov: 0 },
           contest: null,
+          boxOut: false,
+          reach: null,
         });
       });
     }
@@ -383,6 +389,7 @@ export class Match {
       return;
     }
 
+    for (const p of this.players) p.boxOut = false;
     const live = this.phase === 'advance' || this.phase === 'half' || this.phase === 'shot' || this.phase === 'loose';
     if (live) {
       this.clock -= dt;
@@ -935,7 +942,9 @@ export class Match {
         p.tx = man.x + (ax / l) * 0.9;
         p.tz = man.z + (az / l) * 0.9;
         p.urgency = 0.8;
-        p.stance = false;
+        // Once he is on his man: low, wide, seat into him, arms out to hold the space.
+        p.boxOut = p.action === 'none' && Math.hypot(p.x - man.x, p.z - man.z) < 1.6;
+        p.stance = p.boxOut;
       }
     }
     if (shooter.actionT > 1) shooter.tx = shooter.x;
@@ -1102,7 +1111,8 @@ export class Match {
     if (bp.y > 1.6) {
       best.action = 'jump';
       best.actionT = 0;
-    }
+      best.reach = { x: bp.x, y: bp.y, z: bp.z };
+    } else best.reach = null;
     if (offensive) {
       this.shotClock = Math.max(this.shotClock, 14);
       this.give(best, 'half');
