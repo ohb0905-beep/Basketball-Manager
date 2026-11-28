@@ -220,6 +220,20 @@ const pullup: MoveDef = {
   ball: [[0, 'both'], ...jumper.ball.slice(1).map(([t, h]) => [t + PULLUP_STOP, h] as [number, BallHold])],
 };
 
+// ---- Free throw: the jump shot's motion with the feet staying down (up on the toes) ----------
+const freethrow: MoveDef = {
+  keys: jumper.keys.map((k, i) => {
+    const pose: Partial<Pose> = { ...k.pose, travel: [0, 0] };
+    const base = jumper.keys[0].pose;
+    // No jump: the pelvis only rises to tall-on-the-toes, the feet stay where they started.
+    if (pose.hips && pose.hips[1] > 0.99) pose.hips = [pose.hips[0], 0.99, pose.hips[2]];
+    if (i > 0 && pose.footR) pose.footR = [base.footR![0], Math.min(pose.footR[1], 0.13), base.footR![2]];
+    if (i > 0 && pose.footL) pose.footL = [base.footL![0], Math.min(pose.footL[1], 0.13), base.footL![2]];
+    return { t: k.t, pose };
+  }),
+  ball: jumper.ball,
+};
+
 // ---- Fadeaway: lean back away from the defender, right knee kicks up --------------------
 const fadeaway: MoveDef = {
   keys: [
@@ -964,6 +978,7 @@ export function mirrorMove(m: MoveDef): MoveDef {
 export const MOVE_CLIPS = {
   jumper,
   pullup,
+  freethrow,
   fadeaway,
   floater,
   layup,

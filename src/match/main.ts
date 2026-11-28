@@ -9,7 +9,7 @@ import { applyNetSway } from '../scene/netSway';
 import { createPost } from '../scene/post';
 import { Avatar, loadAvatarAssets } from './avatars';
 import { createDemo } from './demo';
-import { Match, type BallBody, type SimPlayer } from './engine';
+import { BONUS_AT, COVERAGE_LABEL, Match, type BallBody, type Coverage, type SimPlayer } from './engine';
 import { AWAY, HOME } from './roster';
 
 const PLAYER_ENV = Number(new URLSearchParams(location.search).get('env') ?? 0.6);
@@ -45,6 +45,15 @@ css.textContent = `
   #box th:first-child, #box td:first-child { text-align: left; }
   #box th { color: #8fa3c0; font-weight: 600; }
   #box .team td { padding-top: 8px; font-weight: 700; }
+  #tac { right: 14px; bottom: 64px; padding: 10px 12px; display: none; pointer-events: auto; font-size: 12px; }
+  #tac h4 { margin: 0 0 8px; font-size: 13px; color: #ffc72c; }
+  #tac .row { display: flex; align-items: center; gap: 4px; margin: 6px 0; }
+  #tac .row .who { width: 92px; font-weight: 700; }
+  #tac button { background: rgba(255,255,255,.07); color: #e8edf5; border: 1px solid rgba(255,255,255,.1); border-radius: 4px; padding: 5px 9px; font: 600 12px system-ui, 'Malgun Gothic'; cursor: pointer; }
+  #tac button.on { background: #ffc72c; color: #111; border-color: #ffc72c; }
+  #tac .tf { margin-left: 8px; color: #8fa3c0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #tac .tf.bonus { color: #ff6b6b; font-weight: 700; }
+  #tac .hint { color: #8fa3c0; margin-top: 8px; line-height: 1.5; }
   #ctl { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 4px; padding: 5px; pointer-events: auto; }
   #ctl button { background: transparent; color: #cfd8e6; border: 0; padding: 6px 11px; border-radius: 4px; font: 600 13px system-ui; cursor: pointer; }
   #ctl button.on { background: #ffc72c; color: #111; }
@@ -65,10 +74,22 @@ hud.innerHTML = `
   </div>
   <div id="feed" class="hud panel"></div>
   <div id="box" class="hud panel"></div>
+  <div id="tac" class="hud panel">
+    <h4>수비 전술 — 픽앤롤 대응</h4>
+    ${[HOME, AWAY]
+      .map(
+        (t, i) =>
+          `<div class="row"><span class="who">${t.abbr} 수비</span>${(['drop', 'hedge', 'switch'] as Coverage[])
+            .map((c) => `<button data-cov="${i}:${c}">${COVERAGE_LABEL[c]}</button>`)
+            .join('')}<span class="tf" id="tf${i}">팀파울 0</span></div>`,
+      )
+      .join('')}
+    <div class="hint">드롭: 빅맨이 페인트로 내려앉아 림 보호 · 헤지: 볼핸들러 앞으로 튀어나왔다 복귀 · 스위치: 마크맨을 바꿈<br>팀파울 ${BONUS_AT}개부터 보너스(자유투 2개)</div>
+  </div>
   <div id="ctl" class="hud panel">
     <button id="pause">❚❚</button><div class="sep"></div>
     <button data-speed="1" class="on">1x</button><button data-speed="2">2x</button><button data-speed="4">4x</button><button data-speed="8">8x</button>
-    <div class="sep"></div><button id="cam">카메라: 중계</button><button id="boxBtn">기록 (B)</button><button id="demoBtn">기술 시연 (M)</button>
+    <div class="sep"></div><button id="cam">카메라: 중계</button><button id="boxBtn">기록 (B)</button><button id="tacBtn">수비 전술 (T)</button><button id="demoBtn">기술 시연 (M)</button>
   </div>
   <div id="loading" class="hud">Chase Center 불러오는 중…</div>`;
 document.body.appendChild(hud);
@@ -227,6 +248,25 @@ const cycleCam = () => {
   $('cam').textContent = `카메라: ${CAM_LABEL[camMode]}`;
 };
 const toggleBox = () => ($('box').style.display = $('box').style.display === 'block' ? 'none' : 'block');
+const toggleTac = () => {
+  const open = $('tac').style.display !== 'block';
+  $('tac').style.display = open ? 'block' : 'none';
+  $('tacBtn').classList.toggle('on', open);
+};
+const showCoverage = () =>
+  document.querySelectorAll<HTMLButtonElement>('#tac [data-cov]').forEach((b) => {
+    const [team, c] = b.dataset.cov!.split(':');
+    b.classList.toggle('on', match.coverage[Number(team)] === c);
+  });
+document.querySelectorAll<HTMLButtonElement>('#tac [data-cov]').forEach((b) =>
+  b.addEventListener('click', () => {
+    const [team, c] = b.dataset.cov!.split(':');
+    match.setCoverage(Number(team) as 0 | 1, c as Coverage);
+    showCoverage();
+  }),
+);
+showCoverage();
+$('tacBtn').addEventListener('click', toggleTac);
 $('pause').addEventListener('click', togglePause);
 $('cam').addEventListener('click', cycleCam);
 $('boxBtn').addEventListener('click', toggleBox);
@@ -242,6 +282,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Space') togglePause();
   else if (e.code === 'KeyC') cycleCam();
   else if (e.code === 'KeyB') toggleBox();
+  else if (e.code === 'KeyT') toggleTac();
   else if (e.code === 'KeyM') toggleDemo();
   else if (e.key >= '1' && e.key <= '4') (document.querySelectorAll<HTMLButtonElement>('#ctl [data-speed]')[Number(e.key) - 1])?.click();
 });
@@ -254,6 +295,11 @@ function updateHud() {
   $('q').textContent = match.phase === 'final' ? '종료' : `${match.quarter}Q`;
   $('clock').textContent = match.clockText();
   $('sc').textContent = String(Math.max(0, Math.ceil(match.shotClock)));
+  for (const t of [0, 1] as const) {
+    const el = $(`tf${t}`);
+    el.textContent = `팀파울 ${match.teamFouls[t]}`;
+    el.classList.toggle('bonus', match.teamFouls[t] >= BONUS_AT);
+  }
   const n = match.events.length + match.score[0] * 1000 + match.score[1];
   if (n !== shownEvents) {
     shownEvents = n;
@@ -262,9 +308,9 @@ function updateHud() {
       .map((e) => `<div class="row"><span class="tm">${e.quarter}Q ${e.clock}</span><span class="dot" style="background:${e.team === undefined ? '#8fa3c0' : e.team === 0 ? HOME.trim : AWAY.trim}"></span><span>${e.text}</span></div>`)
       .join('');
     const row = (p: SimPlayer) =>
-      `<tr><td>${p.def.num} ${p.def.name}</td><td>${p.stats.pts}</td><td>${p.stats.reb}</td><td>${p.stats.ast}</td><td>${p.stats.fgm}-${p.stats.fga}</td><td>${p.stats.tpm}-${p.stats.tpa}</td><td>${p.stats.stl}</td></tr>`;
-    $('box').innerHTML = `<table><tr><th>선수</th><th>득점</th><th>리바</th><th>어시</th><th>야투</th><th>3점</th><th>스틸</th></tr>${[0, 1]
-      .map((t) => `<tr class="team"><td colspan="7">${teams[t].name}</td></tr>` + match.players.filter((p) => p.team === t).map(row).join(''))
+      `<tr><td>${p.def.num} ${p.def.name}</td><td>${p.stats.pts}</td><td>${p.stats.reb}</td><td>${p.stats.ast}</td><td>${p.stats.fgm}-${p.stats.fga}</td><td>${p.stats.tpm}-${p.stats.tpa}</td><td>${p.stats.ftm}-${p.stats.fta}</td><td>${p.stats.stl}</td><td>${p.stats.pf}</td></tr>`;
+    $('box').innerHTML = `<table><tr><th>선수</th><th>득점</th><th>리바</th><th>어시</th><th>야투</th><th>3점</th><th>자유투</th><th>스틸</th><th>파울</th></tr>${[0, 1]
+      .map((t) => `<tr class="team"><td colspan="9">${teams[t].name} · 팀파울 ${match.teamFouls[t]}</td></tr>` + match.players.filter((p) => p.team === t).map(row).join(''))
       .join('')}</table>`;
   }
 }

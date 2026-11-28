@@ -186,3 +186,36 @@ test('passes vary with the lane: bounce passes hit the floor, lobs float, the re
   expect(minY).toBeLessThan(0.15); // a bounce pass off the floor
   expect(maxY).toBeGreaterThan(2.4); // a lob or an overhead pass
 });
+
+test('fouls give free throws: shooting fouls, the bonus, and the last miss is a live rebound', () => {
+  const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed: 3 });
+  let sawFt = false;
+  let sawFoulPause = false;
+  let missedLastThenLoose = false;
+  let prevPhase = m.phase;
+  let lastFtEvent = '';
+  for (let i = 0; i < 120 * 60 * 70 && m.phase !== 'final'; i++) {
+    m.step(1 / 120);
+    if (m.phase === 'ft') sawFt = true;
+    if (m.phase === 'foul') sawFoulPause = true;
+    const e = m.events[m.events.length - 1]?.text ?? '';
+    if (e.includes('자유투')) lastFtEvent = e;
+    if (prevPhase === 'ft' && m.phase === 'loose' && /자유투 실패 \((\d)\/\1\)/.test(lastFtEvent)) missedLastThenLoose = true;
+    // Team fouls reset every quarter, and nobody shoots free throws for no reason.
+    expect(m.teamFouls[0] + m.teamFouls[1]).toBeLessThan(40);
+    prevPhase = m.phase;
+  }
+  const sum = (k: 'pf' | 'fta' | 'ftm') => m.players.reduce((s, p) => s + p.stats[k], 0);
+  expect(sawFt && sawFoulPause).toBe(true);
+  expect(sum('pf')).toBeGreaterThan(15);
+  expect(sum('fta')).toBeGreaterThan(15);
+  const pct = sum('ftm') / sum('fta');
+  expect(pct).toBeGreaterThan(0.55);
+  expect(pct).toBeLessThan(0.92);
+  expect(missedLastThenLoose).toBe(true);
+  // Points add up: field goals and free throws.
+  for (const t of [0, 1] as const) {
+    const ps = m.players.filter((p) => p.team === t);
+    expect(ps.reduce((s, p) => s + p.stats.pts, 0)).toBe(m.score[t]);
+  }
+});
