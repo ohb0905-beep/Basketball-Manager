@@ -28,6 +28,7 @@ export const MOVE_LABEL: Record<MoveName, string> = {
   hesitation: '헤지테이션',
   hesitationL: '왼손 헤지테이션',
   pumpfake: '슛 페이크',
+  jab: '잽 스텝',
   hook: '훅슛',
   hookL: '왼손 훅슛',
   dropstep: '드롭스텝',
@@ -191,6 +192,11 @@ export type SimPlayer = {
   passKind: PassKind;
   /** A pass is on its way to this player (hands up to take it). */
   passIn: boolean;
+  /**
+   * Triple threat: caught it and has not put it on the floor yet - squared up, low, ball at
+   * the hip, able to shoot, drive or pass. Ends with the first dribble.
+   */
+  triple: boolean;
 };
 
 export type Phase = 'tipoff' | 'advance' | 'half' | 'shot' | 'loose' | 'made' | 'dead' | 'break' | 'final' | 'foul' | 'ft';
@@ -302,6 +308,8 @@ export class Match {
   private afterFake: boolean | null = null;
   /** A big posting up: backing down with his back to the basket until he makes his move. */
   private post: { id: number; t: number; until: number } | null = null;
+  /** One jab step a catch. */
+  private jabbed = false;
   /** One pump fake a possession (it stops working after that). */
   private fakedThisTrip = false;
   private dribbleChain = 0;
@@ -371,6 +379,7 @@ export class Match {
           reach: null,
           passKind: 'chest',
           passIn: false,
+          triple: false,
         });
       });
     }
@@ -420,6 +429,8 @@ export class Match {
     }
     this.ball = { kind: 'held', holder: p.id, dribbleT: 0 };
     p.hand = 1;
+    for (const q of this.players) q.triple = false;
+    this.jabbed = false;
     this.afterDribble = false;
     this.afterFake = null;
     this.post = null;
@@ -601,7 +612,7 @@ export class Match {
         // Reach-in / blocking foul by a defender in contact with the driver.
         for (const q of this.players) {
           if (q.team === h.team || q.action !== 'none' || Math.hypot(q.x - h.x, q.z - h.z) > 1.0) continue;
-          if (this.rnd() < dt * 0.24 * (1.2 - q.def.r.def / 150)) {
+          if (this.rnd() < dt * 0.15 * (1.2 - q.def.r.def / 150)) {
             this.callFoul(q, h, false);
             return;
           }
@@ -692,7 +703,12 @@ export class Match {
         else if (dist < 1.6) this.shoot(h, this.layupFor(h));
         else if (this.phaseT > 3) this.driving = false;
       } else {
-        // Hold near the spot, small dribble moves.
+        // Hold near the spot, small dribble moves. In triple threat: hold still, low.
+        if (h.triple) {
+          h.tx = h.x;
+          h.tz = h.z;
+          h.stance = true;
+        }
         this.decideT -= dt;
         if (this.decideT <= 0) this.decide(h);
       }
@@ -850,6 +866,8 @@ export class Match {
   }
 
   private startPnr(h: SimPlayer): boolean {
+    h.triple = false;
+    h.stance = false;
     // A big comes to screen: the nearest centre or power forward.
     let best: SimPlayer | null = null;
     for (const q of this.players) {
@@ -984,7 +1002,7 @@ export class Match {
     let base: number;
     if (dist < 2.2) base = 0.4 + r.inside / 500; // ~0.56
     else if (!three) base = 0.32 + r.mid / 600 - (dist - 2.2) * 0.012;
-    else base = 0.22 + r.three / 500 - Math.max(0, dist - 7.4) * 0.05;
+    else base = 0.16 + r.three / 500 - Math.max(0, dist - 7.4) * 0.05;
     const open = this.openness(p);
     const contest = (open - 1.8) * (dist < 2.2 ? 0.12 : 0.05);
     base += Math.max(dist < 2.2 ? -0.2 : -0.12, Math.min(0.06, contest));
@@ -1002,8 +1020,28 @@ export class Match {
       this.pumpFake(h);
       return;
     }
-    if (this.shotClock < 3.5 || (value > 0.95 && this.rnd() < (open > 1.8 ? 0.55 : 0.12))) {
+    // Shot selection. Open threes are taken, but not every time they are there; a clean
+    // mid-range look or anything at the rim more readily; contested ones rarely.
+    const hp = attackHoop(h.team);
+    const dRim = Math.hypot(h.x - hp.x, h.z - hp.z);
+    // Less picky as the shot clock runs down.
+    const urgency = this.shotClock < 12 ? 1.6 : 1;
+    const takeIt = urgency * (dRim < 3 ? 0.6 : three ? (open > 2 ? 0.6 : open > 1.6 ? 0.3 : 0.05) : open > 1.8 ? 0.2 : 0.05);
+    if (this.shotClock < 3.5 || (value > 0.85 && this.rnd() < takeIt)) {
       this.shoot(h);
+      return;
+    }
+    // Triple threat against a defender close enough to bother: jab at him once.
+    const d0 = this.defenderOf(h);
+    const dd = Math.hypot(d0.x - h.x, d0.z - h.z);
+    if (h.triple && !this.jabbed && dd < 2.2 && this.rnd() < 0.22) {
+      this.jabbed = true;
+      this.jabStep(h);
+      return;
+    }
+    // Attack a closeout (or a beaten defender): catch and go, before the defence sets.
+    if (h.triple && (dd > 1.2 || d0.stunT > 0) && dRim < 8.5 && this.rnd() < 0.1 + h.def.r.speed / 600) {
+      this.startDrive(h);
       return;
     }
     // Feed the post: a big sealed on the block with his man behind him.
@@ -1013,7 +1051,7 @@ export class Match {
       const qd = Math.hypot(q.x - hp.x, q.z - hp.z);
       const dq = this.defenderOf(q);
       const fronted = Math.hypot(dq.x - hp.x, dq.z - hp.z) > qd; // defender between ball and him
-      if (qd < 4.4 && !fronted && this.phaseT > 1 && this.rnd() < 0.08 + q.def.r.inside / 900) {
+      if (qd < 4.4 && !fronted && this.phaseT > 1 && this.rnd() < 0.02 + q.def.r.inside / 2500) {
         this.log(`${h.def.name} → ${q.def.name} 포스트 엔트리`, h.team);
         this.pass(h, q);
         return;
@@ -1023,7 +1061,9 @@ export class Match {
     if (!this.pnr && this.phaseT > 1.5 && Math.hypot(h.x - attackHoop(h.team).x, h.z - attackHoop(h.team).z) > 6 && this.rnd() < 0.3) {
       if (this.startPnr(h)) return;
     }
-    if (this.rnd() < 0.14 + h.def.r.inside / 600 && this.phaseT > 1) {
+    // Late in the clock, go make something happen.
+    const late = this.shotClock < 8 ? 0.35 : 0;
+    if (this.rnd() < 0.14 + h.def.r.inside / 600 + late && this.phaseT > 1) {
       // Often set the drive up with a dribble move first.
       if (this.rnd() < 0.55) {
         // The version that starts in the hand the ball is in (right -> left or left -> right).
@@ -1093,6 +1133,16 @@ export class Match {
     this.shoot(h, `${move}${side}` as MoveName);
   }
 
+  /** Jab step: a defender who reacts loses a little ground; the shooter stays in triple threat. */
+  private jabStep(h: SimPlayer) {
+    this.startMove(h, 'jab', movePlan('jab', h.x, h.z, attackHoop(h.team), h.def.heightM));
+    const d = this.defenderOf(h);
+    const bit = Math.hypot(d.x - h.x, d.z - h.z) < 2.2 && this.rnd() < 0.5 - d.def.r.def / 300;
+    if (bit) d.stunT = Math.max(d.stunT, 0.45);
+    this.decideT = 0.15;
+    this.log(`${h.def.name}의 잽 스텝${bit ? ` — ${d.def.name}가 물러섰다` : ''}`, h.team);
+  }
+
   /** Shot fake: the defender may leave his feet (a contest jump at nothing) and lose a beat. */
   private pumpFake(h: SimPlayer) {
     this.startMove(h, 'pumpfake', movePlan('pumpfake', h.x, h.z, attackHoop(h.team), h.def.heightM));
@@ -1111,6 +1161,7 @@ export class Match {
   }
 
   private dribbleMove(h: SimPlayer, move: MoveName) {
+    h.triple = false;
     this.startMove(h, move, movePlan(move, h.x, h.z, attackHoop(h.team), h.def.heightM, { x: h.vx, z: h.vz }));
     this.afterDribble = true;
     // The on-ball defender may bite and lose a step.
@@ -1139,6 +1190,8 @@ export class Match {
   }
 
   private startDrive(h: SimPlayer) {
+    h.triple = false;
+    h.stance = false;
     this.driving = true;
     this.pullFade = null;
     this.phaseT = 0;
@@ -1147,7 +1200,7 @@ export class Match {
     const r = this.rnd();
     const floatP = h.def.pos === 'PG' || h.def.pos === 'SG' ? 0.3 : 0.15;
     const dunkP = canDunk ? 0.35 : 0;
-    this.driveFinish = r < dunkP ? 'dunk' : r < dunkP + floatP ? 'floater' : r < dunkP + floatP + 0.3 ? 'jumper' : 'layup';
+    this.driveFinish = r < dunkP ? 'dunk' : r < dunkP + floatP ? 'floater' : r < dunkP + floatP + 0.15 ? 'jumper' : 'layup';
     this.log(`${h.def.name}, 골밑으로 돌파`, h.team);
   }
 
@@ -1166,7 +1219,9 @@ export class Match {
     }
     if (best && this.rnd() < 0.8) this.pass(h, best);
     else {
-      // Re-position the handler a little.
+      // Re-position the handler a little (putting it on the floor).
+      h.triple = false;
+      h.stance = false;
       const [sx, sz] = this.spotFor(h);
       h.tx = sx + (this.rnd() - 0.5) * 3;
       h.tz = Math.max(-HALF_W + 0.8, Math.min(HALF_W - 0.8, sz + (this.rnd() - 0.5) * 4));
@@ -1270,7 +1325,7 @@ export class Match {
     if (c && c.contest?.jumpAt !== null) {
       const cd = Math.hypot(c.x - h.x, c.z - h.z);
       const rim = RIM_FINISH.has(move) || move === 'floater' || move === 'hook' || move === 'hookL';
-      const p = (rim ? 0.24 : 0.08) * (cd < 1.2 ? 1.3 : 0.8) * (1.15 - c.def.r.def / 200);
+      const p = (rim ? 0.17 : 0.07) * (cd < 1.2 ? 1.3 : 0.8) * (1.15 - c.def.r.def / 200);
       if (this.rnd() < p) {
         this.shotFoul = c.id;
         chance *= 0.55;
@@ -1558,10 +1613,12 @@ export class Match {
             toP.actionT = 0;
             this.give(toP, this.phase === 'advance' ? 'advance' : 'half');
             this.decideT = 0.25 + this.rnd() * 0.4; // catch and shoot / swing quickly
+            if (this.phase === 'half') toP.triple = true; // square up, ball at the hip
             // A big catching it on the block goes to work with his back to the basket.
             const hp = attackHoop(toP.team);
-            if (this.phase === 'half' && (toP.def.pos === 'C' || toP.def.pos === 'PF') && Math.hypot(toP.x - hp.x, toP.z - hp.z) < 4.6 && this.rnd() < 0.8) {
+            if (this.phase === 'half' && (toP.def.pos === 'C' || toP.def.pos === 'PF') && Math.hypot(toP.x - hp.x, toP.z - hp.z) < 4.6 && this.rnd() < 0.55) {
               this.post = { id: toP.id, t: 0, until: 1.0 + this.rnd() * 1.8 };
+              toP.triple = false; // he puts it on the floor to back down
               this.log(`${toP.def.name}, 포스트업`, toP.team);
             }
           }

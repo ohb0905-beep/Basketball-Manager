@@ -20,7 +20,7 @@ export type DemoDeps = {
 type View = 'side' | 'front' | 'back' | 'high';
 const SHOTS: MoveName[] = ['jumper', 'pullup', 'stepback', 'fadeaway', 'floater', 'layup', 'layupL', 'eurostep', 'dunk', 'hook', 'dropstep', 'turnaround'];
 /** Moves that keep the ball (no release): the ball stays in the hands after them. */
-const OTHER: MoveName[] = ['pumpfake'];
+const OTHER: MoveName[] = ['pumpfake', 'jab'];
 /** Distance from the rim where each move starts. */
 const START_DIST: Record<string, number> = {
   jumper: 6.2,
@@ -37,6 +37,7 @@ const START_DIST: Record<string, number> = {
   layupL: 2.7,
   eurostep: 3.0,
   pumpfake: 6.0,
+  jab: 6.0,
   hook: 2.8,
   dropstep: 2.6,
   turnaround: 3.4,

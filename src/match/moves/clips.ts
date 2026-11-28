@@ -1139,6 +1139,21 @@ const hesitation: MoveDef = {
   ],
 };
 
+/**
+ * Jab step from triple threat: the right foot jabs at the defender, shoulders and ball go
+ * with it as if to drive, then the foot comes back. The ball never leaves the hip.
+ */
+const jab: MoveDef = {
+  keys: [
+    { t: 0, pose: { ...jumper.keys[0].pose } },
+    { t: 0.1, pose: { hips: [0, 0.84, 0.0], hipsRot: [18, 0, 0], spine: [14, 0, 0], head: [-10, 0, 0], footR: [-0.18, 0.14, 0.15] } },
+    { t: 0.2, pose: { hips: [0, 0.8, 0.08], footR: [-0.2, 0.086, 0.34], handR: [-0.24, 0.92, 0.24], handL: [0.0, 0.98, 0.26] } },
+    { t: 0.36, pose: { hips: [0, 0.84, 0.0], footR: [-0.18, 0.14, 0.15] } },
+    { t: 0.5, pose: { ...jumper.keys[0].pose } },
+  ],
+  ball: [[0, 'both']],
+};
+
 /** Pump fake: from triple threat the ball goes up like a shot, heels stay down, back to the hip. */
 const pumpfake: MoveDef = {
   keys: [
@@ -1458,6 +1473,7 @@ export const MOVE_CLIPS = {
   hesitation,
   hesitationL: mirrorMove(hesitation),
   pumpfake,
+  jab,
   // Finishing with the left hand on the left side of the rim (off the right foot).
   layupL: mirrorMove(layup),
   eurostepL: mirrorMove(eurostep),

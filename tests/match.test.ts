@@ -221,3 +221,51 @@ test('fouls give free throws: shooting fouls, the bonus, and the last miss is a 
     expect(ps.reduce((s, p) => s + p.stats.pts, 0)).toBe(m.score[t]);
   }
 });
+
+test('shot selection looks like a modern NBA game (threes, rim, mid-range, scoring)', () => {
+  let fga = 0;
+  let tpa = 0;
+  let pts = 0;
+  let teams = 0;
+  for (const seed of [3, 7]) {
+    const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed });
+    for (let i = 0; i < 120 * 60 * 70 && m.phase !== 'final'; i++) m.step(1 / 120);
+    for (const p of m.players) {
+      fga += p.stats.fga;
+      tpa += p.stats.tpa;
+    }
+    pts += m.score[0] + m.score[1];
+    teams += 2;
+  }
+  // NBA 2024-25: ~89 FGA, ~37 3PA (~42%), ~114 points a team.
+  expect(fga / teams).toBeGreaterThan(75);
+  expect(fga / teams).toBeLessThan(105);
+  expect(tpa / fga).toBeGreaterThan(0.28);
+  expect(tpa / fga).toBeLessThan(0.5);
+  expect(pts / teams).toBeGreaterThan(95);
+  expect(pts / teams).toBeLessThan(135);
+});
+
+test('triple threat: a half-court catch is held squared up (no dribbling about) until the first move', () => {
+  const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed: 7 });
+  let tripleTicks = 0;
+  let movingInTriple = 0;
+  let jabs = 0;
+  let lastEvent = '';
+  for (let i = 0; i < 120 * 60 * 20 && m.phase !== 'final'; i++) {
+    m.step(1 / 120);
+    const h = m.holder;
+    if (h?.triple) {
+      tripleTicks++;
+      if (h.action === 'none' && Math.hypot(h.vx, h.vz) > 1.2) movingInTriple++;
+      expect(m.players.filter((p) => p.triple)).toHaveLength(1);
+    }
+    const e = m.events[m.events.length - 1]?.text ?? '';
+    if (e !== lastEvent && e.includes('잽 스텝')) jabs++;
+    lastEvent = e;
+  }
+  expect(tripleTicks).toBeGreaterThan(120 * 20);
+  // Holding still apart from the moment the catch settles.
+  expect(movingInTriple / tripleTicks).toBeLessThan(0.1);
+  expect(jabs).toBeGreaterThan(3);
+});

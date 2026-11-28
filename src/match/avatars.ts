@@ -304,7 +304,7 @@ export class Avatar {
     this.reboundHands(p, holding);
 
     // Dribbling: the hand rides the ball (IK on top of the clip).
-    const dribbling = holding && !moving && p.action !== 'pass' && p.action !== 'jump' && p.action !== 'catch';
+    const dribbling = holding && !moving && !p.triple && p.action !== 'pass' && p.action !== 'jump' && p.action !== 'catch';
     if (dribbling && !this.dribbling) this.dribblePhase = 0; // the ball is in the hand now
     this.dribbling = dribbling;
     this.dribW += ((dribbling ? 1 : 0) - this.dribW) * Math.min(1, dt * 15);
@@ -335,6 +335,11 @@ export class Avatar {
     } else if (p.passIn) target = at(0.5, 1.3);
     else if (p.action === 'catch' && holding) {
       target = at(0.32, 1.28);
+      this.catchBall = target;
+    } else if (p.triple && holding && p.action === 'none') {
+      // Triple threat: ball tucked at the right hip, both hands on it, ready to go any way.
+      const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0));
+      target = at(0.24, 1.0).addScaledVector(right, 0.16 * s);
       this.catchBall = target;
     }
     this.armW += ((target ? 1 : 0) - this.armW) * Math.min(1, dt * 14);
