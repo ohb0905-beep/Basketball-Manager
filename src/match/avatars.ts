@@ -8,7 +8,7 @@ import { HOOP } from '../court/spec';
 import { attackHoop, MOVE_TIMING, type SimPlayer } from './engine';
 import { BALL_R, makeDribble, sampleDribble } from './dribble';
 import { HandAnchor } from './moves/ballAnchor';
-import { MOVE_CLIPS, type MoveName } from './moves/clips';
+import { LOCO_LOOPS, MOVE_CLIPS, type LocoLoop, type MoveName } from './moves/clips';
 import { Rig, bakeClip, fillKeys, poseAt } from './moves/rig';
 
 export const MODEL_HEIGHT_M = 1.81;
@@ -51,6 +51,8 @@ export async function loadAvatarAssets(base = '/assets/players/'): Promise<Avata
   rig.solve(poseAt(fillKeys(dunk.keys), slam));
   const dunkBallY = anchor.at('both')!.y;
   const dunkRise = poseAt(fillKeys(dunk.keys), slam).hips[1] - 0.93;
+  // Defensive slide and backpedal, keyed like the moves, played as loops.
+  for (const [name, loop] of Object.entries(LOCO_LOOPS)) clips.set(name, bakeClip(rig, name, loop.def.keys));
   const strikes = footStrikes(rig.root, clips);
   return { template, clips, moves, dunkBallY, dunkRise, strikes };
 }
@@ -161,10 +163,16 @@ function kitMaterial(src: THREE.MeshStandardMaterial, jersey: string, shorts: st
   return mat;
 }
 
-type Clip = 'Idle_Loop' | 'Walk_Loop' | 'Jog_Fwd_Loop' | 'Sprint_Loop' | 'Crouch_Idle_Loop' | 'Crouch_Fwd_Loop' | 'Jump_Start';
+type Clip = 'Idle_Loop' | 'Walk_Loop' | 'Jog_Fwd_Loop' | 'Sprint_Loop' | 'Crouch_Idle_Loop' | 'Crouch_Fwd_Loop' | 'Jump_Start' | LocoLoop;
 
 /** Nominal ground speed (m/s at model scale 1) each locomotion clip was authored for. */
-const CLIP_SPEED: Partial<Record<Clip, number>> = { Walk_Loop: 1.4, Jog_Fwd_Loop: 3.4, Sprint_Loop: 6.2, Crouch_Fwd_Loop: 1.3 };
+const CLIP_SPEED: Partial<Record<Clip, number>> = {
+  Walk_Loop: 1.4,
+  Jog_Fwd_Loop: 3.4,
+  Sprint_Loop: 6.2,
+  Crouch_Fwd_Loop: 1.3,
+  ...Object.fromEntries(Object.entries(LOCO_LOOPS).map(([n, l]) => [n, l.speed])),
+};
 
 export class Avatar {
   readonly root = new THREE.Group();
@@ -215,7 +223,8 @@ export class Avatar {
       a.timeScale = 0; // driven from the engine's clock
       this.actions.set(name, a);
     }
-    for (const name of ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Jump_Start'] as Clip[]) {
+    const loops: Clip[] = ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Jump_Start'];
+    for (const name of [...loops, ...(Object.keys(LOCO_LOOPS) as LocoLoop[])]) {
       const clip = assets.clips.get(name);
       if (!clip) continue;
       const a = this.mixer.clipAction(clip);
@@ -256,11 +265,7 @@ export class Avatar {
       a.time = Math.min(p.actionT, a.getClip().duration - 1e-3);
       target.set(p.move!, 1);
     } else if (p.action === 'jump') target.set('Jump_Start', 1);
-    else if (p.stance) {
-      const walking = speed > 0.5;
-      target.set(walking ? 'Crouch_Fwd_Loop' : 'Crouch_Idle_Loop', 0.5);
-      target.set(walking ? 'Walk_Loop' : 'Idle_Loop', 0.5);
-    } else target.set(speed < 0.35 ? 'Idle_Loop' : speed < 1.9 ? 'Walk_Loop' : speed < 4.6 ? 'Jog_Fwd_Loop' : 'Sprint_Loop', 1);
+    else this.locomotion(p, speed, target);
 
     const jump = this.actions.get('Jump_Start');
     if (jump && target.has('Jump_Start') && (this.weights.get('Jump_Start') ?? 0) < 0.05) jump.reset().play();
@@ -272,7 +277,7 @@ export class Avatar {
       a.setEffectiveWeight(w);
       if (MOVE_CLIPS[name as MoveName]) continue;
       const nominal = CLIP_SPEED[name as Clip];
-      a.timeScale = nominal ? THREE.MathUtils.clamp(speed / nominal, 0.6, 1.6) : name === 'Jump_Start' ? 1.3 : 1;
+      a.timeScale = nominal ? THREE.MathUtils.clamp(speed / nominal, 0.6, 1.8) : name === 'Jump_Start' ? 1.3 : 1;
     }
 
     // Jump: lift the whole body a little while airborne.
@@ -307,6 +312,38 @@ export class Avatar {
     const arm = fwd.clone().addScaledVector(new THREE.Vector3(0, 1, 0), -0.1).normalize();
     this.aimArm('r', arm, fwd, this.armW);
     this.aimArm('l', arm, fwd, this.armW);
+  }
+
+  /**
+   * Which loops to play for the way the player is moving relative to where they face:
+   * forward is walk/jog/sprint (crouched in a defensive stance), sideways a defensive slide,
+   * backwards a backpedal, blended by direction so a diagonal mixes the two nearest.
+   */
+  private locomotion(p: SimPlayer, speed: number, target: Map<string, number>) {
+    const add = (name: string, w: number) => w > 0 && target.set(name, (target.get(name) ?? 0) + w);
+    if (speed < 0.35) {
+      if (p.stance) {
+        add('Crouch_Idle_Loop', 0.5);
+        add('Idle_Loop', 0.5);
+      } else add('Idle_Loop', 1);
+      return;
+    }
+    // Velocity in the body's frame (model scale): forward and to the character's left.
+    const s = Math.sin(p.facing);
+    const c = Math.cos(p.facing);
+    const f = (p.vx * s + p.vz * c) / this.scale;
+    const l = (p.vx * c - p.vz * s) / this.scale;
+    const sum = Math.abs(f) + Math.abs(l) || 1;
+    const wf = Math.max(0, f) / sum;
+    if (wf > 0) {
+      if (p.stance) {
+        add('Crouch_Fwd_Loop', 0.5 * wf);
+        add('Walk_Loop', 0.5 * wf);
+      } else add(speed < 1.9 ? 'Walk_Loop' : speed < 4.6 ? 'Jog_Fwd_Loop' : 'Sprint_Loop', wf);
+    }
+    add('Backpedal_Loop', Math.max(0, -f) / sum);
+    add('Slide_L_Loop', Math.max(0, l) / sum);
+    add('Slide_R_Loop', Math.max(0, -l) / sum);
   }
 
   /**

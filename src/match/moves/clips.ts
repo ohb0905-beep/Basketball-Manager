@@ -813,6 +813,58 @@ const dunk: MoveDef = {
   ],
 };
 
+// ---- Locomotion loops the library lacks: defensive slide and backpedal -----------------------
+// Played as loops at the player's speed (the travel is uniform, so the planted feet stay put
+// while the body moves at a steady speed). Low stance, feet never cross, hands out wide.
+const GUARD: Partial<Pose> = {
+  ...STAND,
+  hips: [0, 0.78, -0.04],
+  hipsRot: [10, 0, 0],
+  spine: [12, 0, 0],
+  head: [-10, 0, 0],
+  kneeR: [-0.4, 0, 1],
+  kneeL: [0.4, 0, 1],
+  toeR: flat,
+  toeL: flat,
+  handR: [-0.44, 1.0, 0.16],
+  palmR: [0.3, 0, 1],
+  fingersR: [-0.4, 1, 0.2],
+  elbowR: [-1, -0.5, -0.3],
+  handL: [0.44, 1.0, 0.16],
+  palmL: [-0.3, 0, 1],
+  fingersL: [0.4, 1, 0.2],
+  elbowL: [1, -0.5, -0.3],
+  curlR: 0.15,
+  curlL: 0.15,
+};
+
+/** Slide to the character's left: lead (left) foot steps out, trail foot closes; 0.5 m per 0.3 s. */
+const SLIDE_V = 0.5 / 0.3;
+const slideLeft: MoveDef = {
+  keys: [
+    { t: 0, travelVel: [SLIDE_V, 0], pose: { ...GUARD, footR: [-0.3, 0.086, -0.02], footL: [0.3, 0.086, -0.02] } },
+    { t: 0.075, pose: { hips: [0, 0.77, -0.04], travel: [0.125, 0], footL: [0.52, 0.13, -0.02] } },
+    { t: 0.15, pose: { hips: [0, 0.76, -0.04], travel: [0.25, 0], footL: [0.8, 0.086, -0.02] } },
+    { t: 0.225, pose: { hips: [0, 0.77, -0.04], travel: [0.375, 0], footR: [-0.04, 0.12, -0.02] } },
+    { t: 0.3, travelVel: [SLIDE_V, 0], pose: { hips: [0, 0.78, -0.04], travel: [0.5, 0], footR: [0.2, 0.086, -0.02], footL: [0.8, 0.086, -0.02] } },
+  ],
+  ball: [[0, 'free']],
+};
+
+/** Backpedal: quick short steps backwards, chest over the knees; 0.8 m per 0.5 s. */
+const BACK_V = -0.8 / 0.5;
+const GUARD_BACK: Partial<Pose> = { ...GUARD, hips: [0, 0.86, -0.02], hipsRot: [14, 0, 0], spine: [8, 0, 0] };
+const backpedal: MoveDef = {
+  keys: [
+    { t: 0, travelVel: [0, BACK_V], pose: { ...GUARD_BACK, kneeR: [0, 0, 1], kneeL: [0, 0, 1], footR: [-0.13, 0.086, -0.2], footL: [0.13, 0.086, 0.2] } },
+    { t: 0.125, pose: { travel: [0, -0.2], footL: [0.13, 0.16, -0.2] } },
+    { t: 0.25, pose: { travel: [0, -0.4], footL: [0.13, 0.086, -0.6] } },
+    { t: 0.375, pose: { travel: [0, -0.6], footR: [-0.13, 0.16, -0.6] } },
+    { t: 0.5, travelVel: [0, BACK_V], pose: { travel: [0, -0.8], footR: [-0.13, 0.086, -1.0], footL: [0.13, 0.086, -0.6] } },
+  ],
+  ball: [[0, 'free']],
+};
+
 // ---- Mirroring: left-handed versions of the dribble moves ------------------------------------
 type V = [number, number, number];
 const flipX = (v: V): V => [-v[0], v[1], v[2]];
@@ -865,6 +917,14 @@ export const MOVE_CLIPS = {
   behindBackL: mirrorMove(behindBack),
 } as const;
 export type MoveName = keyof typeof MOVE_CLIPS;
+
+/** Locomotion loops (not moves): name -> clip keys and the ground speed they are keyed at (m/s, model scale). */
+export const LOCO_LOOPS = {
+  Slide_L_Loop: { def: slideLeft, speed: SLIDE_V },
+  Slide_R_Loop: { def: mirrorMove(slideLeft), speed: SLIDE_V },
+  Backpedal_Loop: { def: backpedal, speed: -BACK_V },
+} as const;
+export type LocoLoop = keyof typeof LOCO_LOOPS;
 
 /** Dribble moves as authored (right hand to left); each has a mirrored "...L" twin. */
 export const DRIBBLE_MOVES = ['crossover', 'betweenLegs', 'behindBack'] as const;

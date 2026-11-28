@@ -2,12 +2,13 @@
 //   /moves.html?move=jumper            filmstrip of the keyed times, side view
 //   /moves.html?move=jumper&view=front  (side | front | back | 34)
 //   /moves.html?move=jumper&live&speed=0.3
+//   /moves.html?move=Slide_L_Loop&live          (locomotion loops too)
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { loadAvatarAssets } from '../avatars';
 import { HandAnchor } from './ballAnchor';
-import { MOVE_CLIPS, type MoveName } from './clips';
+import { LOCO_LOOPS, MOVE_CLIPS, type MoveDef, type MoveName } from './clips';
 import { PoseTrack } from './keys';
 import { Rig, bakeClip } from './rig';
 
@@ -32,7 +33,7 @@ scene.add(grid);
 
 const assets = await loadAvatarAssets();
 const rig = new Rig(assets.template);
-const def = MOVE_CLIPS[moveName];
+const def: MoveDef = MOVE_CLIPS[moveName] ?? LOCO_LOOPS[moveName as unknown as keyof typeof LOCO_LOOPS].def;
 const clip = bakeClip(rig, moveName, def.keys);
 const track = new PoseTrack(def.keys);
 const times = qs.get('t') ? qs.get('t')!.split(',').map(Number) : def.keys.map((k) => k.t);

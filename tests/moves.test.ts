@@ -1,9 +1,15 @@
-import { MOVE_CLIPS, type MoveName } from '../src/match/moves/clips';
+import { LOCO_LOOPS, MOVE_CLIPS } from '../src/match/moves/clips';
+import type { Key } from '../src/match/moves/keys';
 import { FLOOR_ANKLE_Y, PoseTrack, type Pose } from '../src/match/moves/keys';
 import { movePlan, movePos, MOVE_TIMING } from '../src/match/engine';
 
 const DT = 1 / 240;
-const NAMES = Object.keys(MOVE_CLIPS) as MoveName[];
+/** Every keyed clip: the moves and the locomotion loops. */
+const KEYS: Record<string, Key[]> = {
+  ...Object.fromEntries(Object.entries(MOVE_CLIPS).map(([n, d]) => [n, d.keys])),
+  ...Object.fromEntries(Object.entries(LOCO_LOOPS).map(([n, l]) => [n, l.def.keys])),
+};
+const NAMES = Object.keys(KEYS);
 /** Thigh + calf of the Quaternius character (rest pose, model scale): the two-bone IK's reach. */
 const LEG = 0.429 + 0.459;
 /** Hip joints relative to the pelvis bone (rest pose). */
@@ -19,8 +25,8 @@ function rotate(deg: [number, number, number] | undefined, v: [number, number, n
   return [x, yy, z];
 }
 
-function sample(name: MoveName): Pose[] {
-  const track = new PoseTrack(MOVE_CLIPS[name].keys);
+function sample(name: string): Pose[] {
+  const track = new PoseTrack(KEYS[name]);
   const out: Pose[] = [];
   for (let t = 0; t <= track.dur + 1e-9; t += DT) out.push(track.at(t));
   return out;
@@ -74,7 +80,7 @@ describe.each(NAMES)('%s', (name) => {
   test('the pelvis and travel move without velocity jumps', () => {
     // A jump in velocity stays the same size however finely it is sampled; acceleration
     // shrinks with the step. At 1/2000 s even a dunk's take-off changes speed by < 0.05 m/s.
-    const track = new PoseTrack(MOVE_CLIPS[name].keys);
+    const track = new PoseTrack(KEYS[name]);
     const h = 1 / 2000;
     let worst = 0;
     for (let t = 2 * h; t <= track.dur; t += h) {
@@ -139,4 +145,28 @@ test('a move picks the player up at the speed they arrive with', () => {
       expect(Math.hypot((b.x - a.x) / h - vIn.x, (b.z - a.z) / h - vIn.z), `${move} at ${speed} m/s`).toBeLessThan(0.05);
     }
   }
+});
+
+describe.each(Object.keys(LOCO_LOOPS))('%s loops seamlessly', (name) => {
+  const { def, speed } = LOCO_LOOPS[name as keyof typeof LOCO_LOOPS];
+  const track = new PoseTrack(def.keys);
+  const a = track.at(0);
+  const b = track.at(track.dur);
+  const [tx, tz] = track.travel(track.dur);
+
+  test('the end pose is the start pose, one cycle further on', () => {
+    for (const k of ['hips', 'handR', 'handL'] as const) for (const c of [0, 1, 2]) expect(b[k][c]).toBeCloseTo(a[k][c], 6);
+    for (const k of ['footR', 'footL'] as const) {
+      expect(b[k][0] - tx).toBeCloseTo(a[k][0], 6);
+      expect(b[k][1]).toBeCloseTo(a[k][1], 6);
+      expect(b[k][2] - tz).toBeCloseTo(a[k][2], 6);
+    }
+  });
+
+  test('it travels at a steady speed (the body moves like the player it is played on)', () => {
+    for (let t = 0; t <= track.dur; t += track.dur / 50) {
+      const [x, z] = track.travel(t);
+      expect(Math.hypot(x, z)).toBeCloseTo(speed * t, 3);
+    }
+  });
 });
