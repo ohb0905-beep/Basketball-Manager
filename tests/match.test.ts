@@ -1,5 +1,5 @@
 import { HOOP } from '../src/court/spec';
-import { CONTEST_JUMP_SEC, CONTEST_SEC, MOVE_TIMING, Match, attackHoop, isThree, launchVelocity, type BallBody, type V3 } from '../src/match/engine';
+import { CONTEST_JUMP_SEC, CONTEST_SEC, MOVE_TIMING, Match, type Coverage, attackHoop, isThree, launchVelocity, type BallBody, type V3 } from '../src/match/engine';
 import { AWAY, HOME } from '../src/match/roster';
 import { MOVE_CLIPS, dribbleFor, endHand } from '../src/match/moves/clips';
 
@@ -123,4 +123,26 @@ test('shots get contested: a jump that peaks at the release, or a closeout with 
   // Nobody is left stuck contesting.
   for (let i = 0; i < 120 * 2; i++) m.step(dt);
   expect(m.players.filter((p) => p.action === 'contest' && p.actionT > CONTEST_SEC + 0.1)).toHaveLength(0);
+});
+
+describe('pick-and-roll and its coverages', () => {
+  const play = (coverage: Coverage) => {
+    const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed: 11, coverage: [coverage, coverage] });
+    for (let i = 0; i < 120 * 60 * 60 && m.phase !== 'final'; i++) m.step(1 / 120);
+    const sum = (a: number[]) => a[0] + a[1];
+    return { screens: sum(m.pnrStats.screens), caught: sum(m.pnrStats.caught), switches: sum(m.pnrStats.switches), m };
+  };
+  test('drop: bigs screen, defenders get caught on some screens, nobody switches', () => {
+    const r = play('drop');
+    expect(r.screens).toBeGreaterThan(15);
+    expect(r.caught).toBeGreaterThan(0);
+    expect(r.caught).toBeLessThan(r.screens);
+    expect(r.switches).toBe(0);
+    expect(r.m.phase).toBe('final');
+  });
+  test('switch: defenders swap instead of chasing over the screen', () => {
+    const r = play('switch');
+    expect(r.switches).toBeGreaterThan(10);
+    expect(r.caught).toBe(0);
+  });
 });

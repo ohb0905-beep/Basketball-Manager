@@ -297,6 +297,7 @@ export class Avatar {
     this.root.updateMatrixWorld(true);
     if (moving && p.move === 'dunk') this.rimGrab(p);
     this.contestArm(p, dt);
+    this.screenArms(p, dt);
 
     // Dribbling: the hand rides the ball (IK on top of the clip).
     const dribbling = holding && !moving && p.action !== 'pass';
@@ -313,6 +314,35 @@ export class Avatar {
     const arm = fwd.clone().addScaledVector(new THREE.Vector3(0, 1, 0), -0.1).normalize();
     this.aimArm('r', arm, fwd, this.armW);
     this.aimArm('l', arm, fwd, this.armW);
+  }
+
+  /** Setting a screen: wide, low, arms crossed in front of the hips (no hands out to hold). */
+  private screenW = 0;
+  private screenArms(p: SimPlayer, dt: number) {
+    this.screenW += ((p.action === 'screen' ? 1 : 0) - this.screenW) * Math.min(1, dt * 10);
+    if (this.screenW < 0.01) return;
+    const s = this.scale;
+    const fwd = new THREE.Vector3(Math.sin(p.facing), 0, Math.cos(p.facing));
+    const up = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(fwd, up);
+    const base = this.root.position.clone();
+    for (const [k, side] of [['r', 1], ['l', -1]] as const) {
+      // Each hand across to the other hip, the right one in front.
+      const wrist = base
+        .clone()
+        .addScaledVector(right, -side * 0.1 * s)
+        .addScaledVector(fwd, (side > 0 ? 0.26 : 0.22) * s)
+        .setY((side > 0 ? 0.92 : 0.96) * s);
+      const fingers = right.clone().multiplyScalar(-side).addScaledVector(up, -0.4).normalize();
+      const palm = fwd.clone().negate();
+      palm.addScaledVector(fingers, -palm.dot(fingers)).normalize();
+      const pole = right.clone().multiplyScalar(side).addScaledVector(up, -0.5).addScaledVector(fwd, 0.3);
+      const names = [`upperarm_${k}`, `lowerarm_${k}`, `hand_${k}`];
+      const before = names.map((n) => this.bones[n].quaternion.clone());
+      this.ik.reach(k, wrist, pole, fingers, palm);
+      if (this.screenW < 0.999) names.forEach((n, i) => this.bones[n].quaternion.slerpQuaternions(before[i], this.bones[n].quaternion.clone(), this.screenW));
+      this.root.updateMatrixWorld(true);
+    }
   }
 
   /** 0..1..0 over a contest's jump (0 on the floor). */

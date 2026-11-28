@@ -111,7 +111,15 @@ export interface BallBody {
   step(dt: number): void;
 }
 
-export type Action = 'none' | 'move' | 'pass' | 'catch' | 'jump' | 'contest';
+export type Action = 'none' | 'move' | 'pass' | 'catch' | 'jump' | 'contest' | 'screen';
+
+/**
+ * How a defence plays the pick-and-roll (a coaching choice): `drop` the screener's defender
+ * sags to protect the paint, `hedge` steps out into the handler's path then recovers,
+ * `switch` the two defenders swap who they guard.
+ */
+export type Coverage = 'drop' | 'hedge' | 'switch';
+export const COVERAGE_LABEL: Record<Coverage, string> = { drop: '드롭', hedge: '헤지', switch: '스위치' };
 
 /** How long a contest lasts and how long its jump is (s). */
 export const CONTEST_SEC = 1.2;
@@ -164,7 +172,22 @@ type Ball =
   | { kind: 'loose'; t: number; lastTeam: 0 | 1 }
   | { kind: 'dead'; t: number };
 
-export type MatchOptions = { quarterSec?: number; seed?: number };
+export type MatchOptions = { quarterSec?: number; seed?: number; coverage?: [Coverage, Coverage] };
+
+/** A pick-and-roll in progress. */
+type Pnr = {
+  handler: number;
+  screener: number;
+  /** Which side of the handler's defender the screen goes (+1 the handler's right). */
+  side: 1 | -1;
+  stage: 'set' | 'use' | 'roll';
+  t: number;
+  /** The screener pops out for a jumper instead of rolling to the rim. */
+  pop: boolean;
+  screened: boolean;
+  /** The drive goes round the screen through this point first. */
+  via: { x: number; z: number } | null;
+};
 
 const HALF_L = COURT.lengthM / 2;
 const HALF_W = COURT.widthM / 2;
@@ -243,6 +266,13 @@ export class Match {
   anchor: ((p: SimPlayer) => V3 | null) | null = null;
   private cutter = -1;
   private cutT = 0;
+  /** Pick-and-roll coverage of each team when it defends; the manager can change it. */
+  coverage: [Coverage, Coverage];
+  /** Who each defender (by slot) guards (offence slot); switches swap entries. */
+  private marks = [0, 1, 2, 3, 4];
+  private pnr: Pnr | null = null;
+  /** Screens set and defenders caught on them, per team on offence (for tests and stats). */
+  readonly pnrStats = { screens: [0, 0], caught: [0, 0], switches: [0, 0] };
   private lastPass: { from: number; t: number } | null = null;
   private prevBallY = 0;
   private readonly quarterSec: number;
@@ -256,6 +286,7 @@ export class Match {
     opts: MatchOptions = {},
   ) {
     this.teams = [home, away];
+    this.coverage = opts.coverage ?? ['drop', 'drop'];
     this.quarterSec = opts.quarterSec ?? 12 * 60;
     this.clock = this.quarterSec;
     this.rnd = mulberry32(opts.seed ?? 7);
@@ -329,6 +360,8 @@ export class Match {
     if (this.offense !== p.team) {
       this.offense = p.team;
       this.shotClock = 24;
+      this.marks = [0, 1, 2, 3, 4];
+      this.endPnr();
     }
     this.ball = { kind: 'held', holder: p.id, dribbleT: 0 };
     p.hand = 1;
@@ -445,7 +478,7 @@ export class Match {
       this.cutT = 2.5 + this.rnd() * 2.5;
     }
     for (const p of team) {
-      if (p === h) continue;
+      if (p === h || (this.pnr && p.id === this.pnr.screener)) continue;
       let [sx, sz] = this.spotFor(p);
       if (this.phase === 'advance') sx = sx - d * 2; // trailing into the half court
       if (p.id === this.cutter && this.cutT > 1.2) {
@@ -480,10 +513,72 @@ export class Match {
           this.dribbleChain = 0;
           this.startDrive(h);
         }
+      } else if (this.pnr && this.pnr.handler === h.id && this.pnr.stage === 'set') {
+        // Waiting for the screen: hold the spot, dribbling.
+        h.tx = h.x;
+        h.tz = h.z;
+        h.urgency = 0.4;
       } else if (this.driving) {
         h.tx = hoop.x - d * 0.9;
         h.tz = hoop.z + (h.z > 0 ? 0.4 : -0.4);
         h.urgency = 1;
+        // Off a screen: round it first, close enough to rub shoulders with the screener.
+        const via = this.pnr?.handler === h.id ? this.pnr.via : null;
+        if (via) {
+          if (Math.hypot(h.x - via.x, h.z - via.z) < 0.7) this.pnr!.via = null;
+          else {
+            h.tx = via.x;
+            h.tz = via.z;
+          }
+        }
+        // Drive and dish: when a defender steps into the path (or the roller / popper comes
+        // open), give it to the best open teammate.
+        if (this.phaseT > 0.5 && this.rnd() < dt * 4) {
+          const blocked = this.players.some((q) => {
+            if (q.team === h.team) return false;
+            const qx = q.x - h.x;
+            const qz = q.z - h.z;
+            const dq = Math.hypot(qx, qz);
+            return dq < 1.4 && (qx * (hoop.x - h.x) + qz * (hoop.z - h.z)) / ((Math.hypot(hoop.x - h.x, hoop.z - h.z) || 1) * (dq || 1)) > 0.5;
+          });
+          const sc = this.pnr?.handler === h.id && this.pnr.stage !== 'set' ? this.players[this.pnr.screener] : null;
+          // The roller is open once he has beaten his man to the rim (rolled behind him): then
+          // the pass goes over the top, a defender a step away or not. A popper needs room.
+          const scNeed = this.pnr?.pop ? 1.6 : 0.6;
+          let scReady = false;
+          if (sc && sc.action !== 'screen') {
+            if (this.pnr!.pop) scReady = isThree(sc.x, sc.z, hoop) && this.openness(sc) > scNeed;
+            else {
+              const sd = this.defenderOf(sc);
+              const scD = Math.hypot(sc.x - hoop.x, sc.z - hoop.z);
+              scReady = scD < 3.5 && Math.hypot(sd.x - hoop.x, sd.z - hoop.z) > scD + 0.6 && this.openness(sc) > scNeed;
+            }
+          }
+          // Off a screen, a good handler keeps his dribble alive a beat for the roller instead
+          // of giving it up to the first defender who shows.
+          const waitRoll = !!sc && !scReady && !this.pnr!.pop && (this.pnr!.stage === 'use' || this.pnr!.t < 0.9);
+          if ((blocked && !waitRoll) || scReady) {
+            let best: SimPlayer | null = null;
+            let bestS = -1;
+            for (const q of this.players) {
+              if (q.team !== h.team || q === h) continue;
+              const open = this.openness(q);
+              if (q === sc ? !scReady : open < 1.6) continue;
+              const c = this.makeChance(q);
+              // A roller catching on the move at the rim finishes far better than a standing
+              // shot from the same spot (~1.3 points a try vs ~1.1 for an open corner three).
+              const sv = c.chance * (c.three ? 3 : 2) + open * 0.1 + (q === sc && !this.pnr!.pop ? 0.7 : 0);
+              if (sv > bestS) [best, bestS] = [q, sv];
+            }
+            if (best) {
+              const kind = best === sc ? (this.pnr!.pop ? '팝아웃 패스' : '롤 패스') : '킥아웃 패스';
+              this.log(`${h.def.name} → ${best.def.name} ${kind}`, h.team);
+              this.driving = false;
+              this.pass(h, best);
+              return;
+            }
+          }
+        }
         const dist = Math.hypot(h.x - hoop.x, h.z - hoop.z);
         const f = this.driveFinish;
         const speed = Math.hypot(h.vx, h.vz);
@@ -511,7 +606,134 @@ export class Match {
       }
     }
 
+    this.stepPnr(dt);
     this.defend();
+  }
+
+  // ---- pick-and-roll -----------------------------------------------------------------
+  /** The defender guarding an offensive player (following switches). */
+  private defenderOf(off: SimPlayer): SimPlayer {
+    const slot = this.marks.indexOf(off.slot);
+    return this.players[(1 - off.team) * 5 + slot];
+  }
+  /** The offensive player a defender guards. */
+  private manOf(def: SimPlayer): SimPlayer {
+    return this.players[(1 - def.team) * 5 + this.marks[def.slot]];
+  }
+
+  private startPnr(h: SimPlayer): boolean {
+    // A big comes to screen: the nearest centre or power forward.
+    let best: SimPlayer | null = null;
+    for (const q of this.players) {
+      if (q.team !== h.team || q === h || (q.def.pos !== 'C' && q.def.pos !== 'PF')) continue;
+      if (!best || Math.hypot(q.x - h.x, q.z - h.z) < Math.hypot(best.x - h.x, best.z - h.z)) best = q;
+    }
+    if (!best) return false;
+    const hoop = attackHoop(h.team);
+    // Screen on the side towards the middle of the floor, so the drive goes to the middle.
+    const ux = hoop.x - h.x;
+    const uz = hoop.z - h.z;
+    const rightZ = -ux; // z of the handler's right (perp of the hoop direction)
+    const side: 1 | -1 = (rightZ * -h.z >= 0 ? 1 : -1) as 1 | -1;
+    this.pnr = { handler: h.id, screener: best.id, side, stage: 'set', t: 0, pop: best.def.r.three >= 70 && this.rnd() < 0.6, screened: false, via: null };
+    this.pnrStats.screens[h.team]++;
+    this.log(`${best.def.name}, ${h.def.name}에게 스크린 (픽앤롤)`, h.team);
+    return true;
+  }
+
+  private endPnr() {
+    if (!this.pnr) return;
+    const sc = this.players[this.pnr.screener];
+    if (sc.action === 'screen') sc.action = 'none';
+    this.pnr = null;
+  }
+
+  private stepPnr(dt: number) {
+    const r = this.pnr;
+    if (!r) return;
+    r.t += dt;
+    const h = this.players[r.handler];
+    const sc = this.players[r.screener];
+    const holder = this.holder;
+    // Over once someone else has the ball (the roller included: he plays on from there).
+    if ((holder && holder !== h) || r.t > 6 || this.phase !== 'half') {
+      this.endPnr();
+      return;
+    }
+    const hoop = attackHoop(h.team);
+    const D = this.defenderOf(h);
+    let ux = hoop.x - h.x;
+    let uz = hoop.z - h.z;
+    const ul = Math.hypot(ux, uz) || 1;
+    ux /= ul;
+    uz /= ul;
+    // The handler's right, then the screen side.
+    const px = -uz * r.side;
+    const pz = ux * r.side;
+    if (r.stage === 'set') {
+      // Shoulder to shoulder with the handler's defender, on the screen side.
+      const spot = { x: D.x + px * 0.55 - ux * 0.1, z: D.z + pz * 0.55 - uz * 0.1 };
+      sc.tx = spot.x;
+      sc.tz = spot.z;
+      sc.urgency = 0.85;
+      sc.stance = false;
+      if ((Math.hypot(sc.x - spot.x, sc.z - spot.z) < 0.35 && Math.hypot(sc.vx, sc.vz) < 1) || r.t > 3.5) {
+        r.stage = 'use';
+        r.t = 0;
+        sc.action = 'screen';
+        sc.actionT = 0;
+        sc.stance = true;
+        sc.vx = sc.vz = 0;
+        // The handler goes, brushing past the screen.
+        if (this.holder === h && h.action === 'none') {
+          this.startDrive(h);
+          r.via = { x: sc.x + px * 0.75 + ux * 0.9, z: sc.z + pz * 0.75 + uz * 0.9 };
+        }
+        if (this.coverage[1 - h.team] === 'switch') {
+          const a = this.marks.indexOf(h.slot);
+          const b = this.marks.indexOf(sc.slot);
+          [this.marks[a], this.marks[b]] = [this.marks[b], this.marks[a]];
+          this.pnrStats.switches[h.team]++;
+          this.log(`수비 스위치`, (1 - h.team) as 0 | 1);
+        }
+      }
+      return;
+    }
+    if (r.stage === 'use') {
+      // A defender chasing the handler through the screener gets caught on it.
+      if (!r.screened && this.coverage[1 - h.team] !== 'switch') {
+        const ax = h.x - D.x;
+        const az = h.z - D.z;
+        const len2 = ax * ax + az * az || 1;
+        const k = Math.max(0, Math.min(1, ((sc.x - D.x) * ax + (sc.z - D.z) * az) / len2));
+        const cx = D.x + ax * k - sc.x;
+        const cz = D.z + az * k - sc.z;
+        if (Math.hypot(cx, cz) < 0.6 && Math.hypot(D.x - sc.x, D.z - sc.z) < 1.6) {
+          r.screened = true; // one try per screen: caught on it, or fought over it
+          // A big screener catches more; a good defender fights over more (~40-75%).
+          const p = 0.55 + (sc.def.heightM - 2.0) * 0.8 - (D.def.r.def - 70) / 120;
+          if (this.rnd() < Math.max(0.25, Math.min(0.85, p))) {
+            D.stunT = Math.max(D.stunT, 0.7 + (sc.def.heightM - 1.9) * 0.6);
+            this.pnrStats.caught[h.team]++;
+            this.log(`${D.def.name}, ${sc.def.name}의 스크린에 걸렸다`, h.team);
+          } else this.log(`${D.def.name}, 스크린을 뚫고 따라붙었다`, (1 - h.team) as 0 | 1);
+        }
+      }
+      if (r.t > 0.6) {
+        r.stage = 'roll';
+        r.t = 0;
+        sc.action = 'none';
+        sc.stance = false;
+      }
+      return;
+    }
+    // Roll to the rim on the screen side, or pop out to the arc.
+    const ang = Math.atan2(sc.z - hoop.z, sc.x - hoop.x);
+    const dist = r.pop ? 7.0 : 1.4;
+    sc.tx = hoop.x + Math.cos(ang) * dist;
+    sc.tz = Math.max(-HALF_W + 0.6, Math.min(HALF_W - 0.6, hoop.z + Math.sin(ang) * dist));
+    sc.urgency = 1;
+    sc.stance = false;
   }
 
   /** Flat-out running speed (m/s). */
@@ -550,6 +772,10 @@ export class Match {
       this.shoot(h);
       return;
     }
+    // Call a pick-and-roll from the top of the floor.
+    if (!this.pnr && this.phaseT > 1.5 && Math.hypot(h.x - attackHoop(h.team).x, h.z - attackHoop(h.team).z) > 6 && this.rnd() < 0.3) {
+      if (this.startPnr(h)) return;
+    }
     if (this.rnd() < 0.14 + h.def.r.inside / 600 && this.phaseT > 1) {
       // Often set the drive up with a dribble move first.
       if (this.rnd() < 0.55) {
@@ -567,7 +793,7 @@ export class Match {
     this.startMove(h, move, movePlan(move, h.x, h.z, attackHoop(h.team), h.def.heightM, { x: h.vx, z: h.vz }));
     this.afterDribble = true;
     // The on-ball defender may bite and lose a step.
-    const d = this.players[(1 - h.team) * 5 + h.slot];
+    const d = this.defenderOf(h);
     let beat = '';
     if (Math.hypot(d.x - h.x, d.z - h.z) < 2.6 && this.rnd() < 0.45 + (h.def.r.speed - d.def.r.def) / 150) {
       d.stunT = 0.9 + this.rnd() * 0.4;
@@ -702,7 +928,7 @@ export class Match {
         }
       } else {
         // Box out: between the matched player and the rim.
-        const man = this.players[(1 - p.team) * 5 + p.slot];
+        const man = this.manOf(p);
         const ax = hoop.x - man.x;
         const az = hoop.z - man.z;
         const l = Math.hypot(ax, az) || 1;
@@ -720,7 +946,7 @@ export class Match {
     const hoopDef = attackHoop(this.offense); // the basket the defense protects
     for (const p of this.players) {
       if (p.team === this.offense || p.action === 'contest') continue;
-      const man = this.players[this.offense * 5 + p.slot];
+      const man = this.manOf(p);
       const onBall = man === h;
       const gap = onBall ? 1.1 : 1.5 + Math.min(2, Math.hypot(man.x - hoopDef.x, man.z - hoopDef.z) * 0.12);
       const ax = hoopDef.x - man.x;
@@ -732,6 +958,26 @@ export class Match {
       if (h && this.driving && !onBall && p.slot >= 3) {
         tx = (tx + h.x) / 2;
         tz = (tz + h.z) / 2;
+      }
+      // Pick-and-roll coverage for the screener's defender.
+      const r = this.pnr;
+      if (r && r.stage !== 'set' && man.id === r.screener) {
+        const cov = this.coverage[p.team];
+        const hd = this.players[r.handler];
+        if (cov === 'drop') {
+          // Sag to the paint, between the ball and the rim; when the handler gets into the
+          // paint, step up to stop the ball (and leave the roller behind).
+          const bx = hd.x - hoopDef.x;
+          const bz = hd.z - hoopDef.z;
+          const bl = Math.hypot(bx, bz) || 1;
+          const at = bl < 5.8 ? Math.max(0.6, bl - 1.0) : 3.2;
+          tx = hoopDef.x + (bx / bl) * at;
+          tz = hoopDef.z + (bz / bl) * at;
+        } else if (cov === 'hedge' && (r.stage === 'use' || r.t < 0.6)) {
+          // Jump out at the handler coming off the screen (the roller slips behind), then get back.
+          tx = (hd.x + man.x) / 2;
+          tz = (hd.z + man.z) / 2;
+        }
       }
       p.tx = tx;
       p.tz = tz;
@@ -751,7 +997,7 @@ export class Match {
         p.tx = sx - dirOf(p.team) * 13;
         p.tz = sz * 0.6;
       } else {
-        const [mx, mz] = this.spotFor(this.players[this.offense * 5 + p.slot]);
+        const [mx, mz] = this.spotFor(this.manOf(p));
         p.tx = mx + (hoop.x - mx) * 0.25;
         p.tz = mz * 0.75;
       }
@@ -1050,7 +1296,7 @@ export class Match {
       }
       const c = p.action === 'contest' ? p.contest : null;
       const inAir = !!c && c.jumpAt !== null && p.actionT >= c.jumpAt && p.actionT < c.jumpAt + CONTEST_JUMP_SEC;
-      const frozen = p.action === 'jump' || inAir;
+      const frozen = p.action === 'jump' || p.action === 'screen' || inAir;
 
       const maxV = this.topSpeed(p) * p.urgency * (p.stance ? 0.6 : 1);
       let dx = p.tx - p.x;
