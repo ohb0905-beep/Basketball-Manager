@@ -109,6 +109,8 @@ test('shots get contested: a jump that peaks at the release, or a closeout with 
       contests++;
       const shooter = m.players[p.contest.of];
       expect(shooter.team).not.toBe(p.team);
+      // A defender biting on a pump fake jumps at no shot at all.
+      if (shooter.move === 'pumpfake') continue;
       if (p.contest.jumpAt !== null) {
         jumps++;
         const release = MOVE_TIMING[shooter.move ?? 'jumper'].release;

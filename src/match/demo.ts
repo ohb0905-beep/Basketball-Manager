@@ -18,7 +18,9 @@ export type DemoDeps = {
 };
 
 type View = 'side' | 'front' | 'back' | 'high';
-const SHOTS: MoveName[] = ['jumper', 'fadeaway', 'floater', 'layup', 'dunk'];
+const SHOTS: MoveName[] = ['jumper', 'pullup', 'stepback', 'fadeaway', 'floater', 'layup', 'layupL', 'eurostep', 'dunk'];
+/** Moves that keep the ball (no release): the ball stays in the hands after them. */
+const OTHER: MoveName[] = ['pumpfake'];
 /** Distance from the rim where each move starts. */
 const START_DIST: Record<string, number> = {
   jumper: 6.2,
@@ -29,6 +31,12 @@ const START_DIST: Record<string, number> = {
   crossover: 7.6,
   betweenLegs: 7.6,
   behindBack: 7.6,
+  hesitation: 7.6,
+  pullup: 6.8,
+  stepback: 6.0,
+  layupL: 2.7,
+  eurostep: 3.0,
+  pumpfake: 6.0,
 };
 const VIEW_LABEL: Record<View, string> = { side: '옆', front: '앞', back: '뒤', high: '위' };
 
@@ -59,6 +67,8 @@ export function createDemo(d: DemoDeps) {
     <select id="dmPlayer">${players.map((p) => `<option value="${p.id}">${d.match.teams[p.team].abbr} ${p.def.num} ${p.def.name}</option>`).join('')}</select>
     <div class="lbl">슛</div>
     <div class="grid">${SHOTS.map((m) => `<button data-move="${m}">${MOVE_LABEL[m]}</button>`).join('')}</div>
+    <div class="lbl">기타</div>
+    <div class="grid">${OTHER.map((m) => `<button data-move="${m}">${MOVE_LABEL[m]}</button>`).join('')}</div>
     <div class="lbl">드리블</div>
     <div class="grid">${DRIBBLE_MOVES.map((m) => `<button data-move="${m}">${MOVE_LABEL[m]}</button>`).join('')}</div>
     <div class="row" style="margin-top:4px"><button data-hand="1" class="on">오른손 시작</button><button data-hand="-1">왼손 시작</button></div>
@@ -270,7 +280,7 @@ export function createDemo(d: DemoDeps) {
         const p = d.ball.pos();
         d.ball.launch(p, launchVelocity(p, hoop, T));
       }
-    } else if (!a && isDribbleMove(r.move)) {
+    } else if (!a && (isDribbleMove(r.move) || OTHER.includes(r.move))) {
       // After a dribble move: the ball stays in the hand it ended in.
       const hold = avatar.handBall(endHand(r.move) > 0 ? 'r' : 'l');
       if (hold) d.ball.hold(hold);

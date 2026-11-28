@@ -937,6 +937,151 @@ const backpedal: MoveDef = {
   ball: [[0, 'free']],
 };
 
+// ---- Individual moves ------------------------------------------------------------------------
+
+/**
+ * Stepback jumper: one dribble in, plant, hop back away from the defender with both feet,
+ * gather in the air, land square and go into the jump shot.
+ */
+const STEPBACK_DZ = -0.7;
+const stepback: MoveDef = {
+  keys: [
+    {
+      t: 0,
+      travelVel: [0, 1.2],
+      pose: { ...STAND, ...LOW, footR: [-0.16, 0.086, 0.1], footL: [0.15, 0.086, -0.04] },
+    },
+    // Plant and load into the floor.
+    { t: 0.08, pose: { travel: [0, 0.07], hips: [0, 0.8, 0.0], hipsRot: [14, 0, 0], handR: [-0.2, 0.85, 0.3] } },
+    {
+      t: 0.22,
+      // Hop back, both feet off the floor (leading the way back), ball gathered into both hands.
+      pose: {
+        travel: [0, -0.28],
+        hips: [0, 0.92, -0.08],
+        hipsRot: [4, 0, 0],
+        spine: [8, 0, 0],
+        head: [-8, 0, 0],
+        footR: [-0.16, 0.22, -0.5],
+        footL: [0.15, 0.21, -0.66],
+        handR: [-0.13, 1.0, 0.22],
+        palmR: [0.3, 0.8, 0.3],
+        fingersR: [0.2, 0.2, 1],
+        handL: [0.12, 1.06, 0.25],
+        palmL: [-1, 0.1, 0],
+        fingersL: [0, 0.4, 1],
+      },
+    },
+    // Land square and rise: the jump shot from its gather, a step back.
+    ...shiftKeys(jumper.keys, 0.36, STEPBACK_DZ).map((k, i) => (i === 0 ? { ...k, pose: { ...k.pose, travel: [0, STEPBACK_DZ + 0.1] as [number, number] } } : k)),
+  ],
+  ball: [[0, 'R'], [0.16, 'both'], ...jumper.ball.slice(1).map(([t, h]) => [t + 0.36, h] as [number, BallHold])],
+};
+
+/**
+ * Euro step: the first gather step goes one way (right), the second plants the other way
+ * (left) round the defender, and the layup goes up off that foot.
+ */
+const EURO_X: Record<number, number> = { 0: 0, 0.15: 0.05, 0.3: 0.3, 0.48: 0.42, 0.6: 0.47, 0.86: 0.5, 1.15: 0.5 };
+const eurostep: MoveDef = {
+  keys: (() => {
+    let tz = 0;
+    return layup.keys.map((k) => {
+      const pose: Partial<Pose> = { ...k.pose };
+      const tx = EURO_X[k.t] ?? 0.5;
+      if (k.pose.travel) tz = k.pose.travel[1];
+      pose.travel = [tx, tz];
+      const R = k.pose.footR!;
+      const L = k.pose.footL!;
+      if (k.t === 0) {
+        pose.footR = [-0.32, R[1], R[2]]; // first step out to the right
+        pose.footL = [L[0], L[1], L[2]];
+      } else if (k.t === 0.15 || k.t === 0.3) {
+        pose.footL = [0.33, L[1], L[2]]; // second step planted to the left, take-off foot
+        pose.footR = [R[0] + tx, R[1], R[2]];
+      } else {
+        pose.footR = [R[0] + tx, R[1], R[2]];
+        pose.footL = [L[0] + tx, L[1], L[2]];
+      }
+      // Lean into the second step.
+      if (k.t === 0.15) pose.hipsRot = [12, 0, -8];
+      if (k.t === 0.3) pose.hipsRot = [2, 0, -4];
+      return { t: k.t, pose, ...(k.t === 0 ? { travelVel: [-0.8, DRIVE_ENTRY] as [number, number] } : {}) };
+    });
+  })(),
+  ball: layup.ball,
+};
+
+/**
+ * Hesitation: on the move, rise up as if to pull up (eyes to the rim, ball high), pound one
+ * dribble, then burst past the defender with the same hand.
+ */
+const hesitation: MoveDef = {
+  keys: [
+    { t: 0, travelVel: [0, 1.2], pose: { ...STAND, ...LOW } },
+    { t: 0.12, pose: { travel: [0, 0.12], hips: [0, 0.88, -0.04], hipsRot: [4, 0, 0], spine: [6, 0, 0], head: [-22, 0, 0], handR: [-0.3, 0.98, 0.3] } },
+    { t: 0.24, pose: { travel: [0, 0.16], handR: [-0.3, 0.55, 0.42] } },
+    { t: 0.34, pose: { travel: [0, 0.18], hips: [0, 0.78, -0.02], hipsRot: [16, 0, 0], spine: [20, 0, 0], head: [-10, 0, 0], handR: [-0.3, 0.75, 0.4] } },
+    { t: 0.46, pose: { travel: [0, 0.4], footL: [0.2, 0.15, 0.25], handR: [-0.32, 0.8, 0.36] } },
+    { t: 0.58, pose: { travel: [0, 0.72], footL: [0.2, 0.086, 0.62], footR: [-0.22, 0.2, 0.78] } },
+    {
+      t: 0.72,
+      travelVel: [0, 3.0],
+      pose: { travel: [0, 1.0], hips: [0, 0.82, 0.02], hipsRot: [14, 0, 0], spine: [16, 0, 0], head: [-12, 0, 0], footR: [-0.22, 0.086, 1.0], footL: [0.2, 0.086, 0.62] },
+    },
+  ],
+  ball: [
+    [0, 'R'],
+    [0.2, 'R'],
+    [0.3, [-0.3, 0.12, 0.5]],
+    [0.4, 'R'],
+    [0.72, 'R'],
+  ],
+};
+
+/** Pump fake: from triple threat the ball goes up like a shot, heels stay down, back to the hip. */
+const pumpfake: MoveDef = {
+  keys: [
+    { t: 0, pose: { ...jumper.keys[0].pose } },
+    { t: 0.15, pose: { hips: [0, 0.8, -0.08], hipsRot: [14, 0, 0], spine: [10, 0, 0], handR: [-0.12, 0.98, 0.24], handL: [0.12, 1.05, 0.27] } },
+    {
+      t: 0.32,
+      pose: {
+        hips: [0, 0.92, -0.05],
+        hipsRot: [4, 0, 0],
+        spine: [2, 0, 0],
+        head: [-14, 0, 0],
+        handR: [-0.13, 1.6, 0.26],
+        palmR: [0, 1, 0.2],
+        fingersR: [0.15, 0.4, -1],
+        elbowR: [-0.2, -1, 0.15],
+        handL: [0.06, 1.68, 0.3],
+        palmL: [-1, 0, 0],
+        fingersL: [0, 1, 0.3],
+      },
+    },
+    {
+      t: 0.5,
+      pose: {
+        // Back down, ball to the hip, loaded to go.
+        hips: [0, 0.82, -0.06],
+        hipsRot: [14, 0, 0],
+        spine: [12, 0, 0],
+        head: [-6, 0, 0],
+        handR: [-0.2, 0.98, 0.22],
+        palmR: [0.3, 0.8, 0.3],
+        fingersR: [0.2, 0.2, 1],
+        elbowR: [-0.5, -1, -0.6],
+        handL: [0.08, 1.04, 0.25],
+        palmL: [-1, 0.1, 0],
+        fingersL: [0, 0.4, 1],
+      },
+    },
+    { t: 0.65, pose: {} },
+  ],
+  ball: [[0, 'both']],
+};
+
 // ---- Mirroring: left-handed versions of the dribble moves ------------------------------------
 type V = [number, number, number];
 const flipX = (v: V): V => [-v[0], v[1], v[2]];
@@ -989,6 +1134,14 @@ export const MOVE_CLIPS = {
   crossoverL: mirrorMove(crossover),
   betweenLegsL: mirrorMove(betweenLegs),
   behindBackL: mirrorMove(behindBack),
+  stepback,
+  eurostep,
+  hesitation,
+  hesitationL: mirrorMove(hesitation),
+  pumpfake,
+  // Finishing with the left hand on the left side of the rim (off the right foot).
+  layupL: mirrorMove(layup),
+  eurostepL: mirrorMove(eurostep),
 } as const;
 export type MoveName = keyof typeof MOVE_CLIPS;
 
@@ -1001,7 +1154,7 @@ export const LOCO_LOOPS = {
 export type LocoLoop = keyof typeof LOCO_LOOPS;
 
 /** Dribble moves as authored (right hand to left); each has a mirrored "...L" twin. */
-export const DRIBBLE_MOVES = ['crossover', 'betweenLegs', 'behindBack'] as const;
+export const DRIBBLE_MOVES = ['crossover', 'betweenLegs', 'behindBack', 'hesitation'] as const;
 export type DribbleMove = (typeof DRIBBLE_MOVES)[number];
 export const isDribbleMove = (m: string): boolean => (DRIBBLE_MOVES as readonly string[]).includes(m.replace(/L$/, ''));
 /** The version of a dribble move that starts in the given hand (1 right, -1 left). */

@@ -21,6 +21,13 @@ export const MOVE_LABEL: Record<MoveName, string> = {
   pullup: '풀업 점프슛',
   fadeaway: '페이더웨이',
   freethrow: '자유투',
+  stepback: '스텝백 점프슛',
+  eurostep: '유로스텝 레이업',
+  eurostepL: '왼손 유로스텝 레이업',
+  layupL: '왼손 레이업',
+  hesitation: '헤지테이션',
+  hesitationL: '왼손 헤지테이션',
+  pumpfake: '슛 페이크',
   floater: '플로터',
   layup: '레이업',
   dunk: '덩크',
@@ -31,6 +38,9 @@ export const MOVE_LABEL: Record<MoveName, string> = {
   betweenLegsL: '왼손 비트윈 더 레그',
   behindBackL: '왼손 비하인드 더 백',
 };
+
+/** Finishes that go all the way to the rim (layups in every hand and step, dunks). */
+export const RIM_FINISH = new Set<MoveName>(['layup', 'layupL', 'eurostep', 'eurostepL', 'dunk']);
 
 /** Each move's keys compiled once, for its travel and air time. */
 const TRACKS = Object.fromEntries(Object.entries(MOVE_CLIPS).map(([n, d]) => [n, new PoseTrack(d.keys)])) as Record<MoveName, PoseTrack>;
@@ -74,7 +84,7 @@ export function movePlan(move: MoveName, x: number, z: number, hoop: V3, heightM
   const res = { x: vIn.x - ux * keyed, z: vIn.z - uz * keyed };
   const plan: MovePlan = { from: { x, z }, ux, uz, scale, extra: 0, win: [0, 1], res };
   const air = AIR[move];
-  if ((move === 'layup' || move === 'dunk') && air) {
+  if (RIM_FINISH.has(move) && air) {
     // At the rim for the release (the slam); the clip's own drift then carries on under it.
     const end = MOVE_TIMING[move].release;
     const stop = (move === 'dunk' ? 0.56 : 0.5) * scale;
@@ -282,6 +292,10 @@ export class Match {
   /** On a drive that ends in a jump shot: fade away (true) or pull up (false), once read. */
   private pullFade: boolean | null = null;
   private afterDribble = false;
+  /** After a pump fake: whether the defender bit (null: no fake pending). */
+  private afterFake: boolean | null = null;
+  /** One pump fake a possession (it stops working after that). */
+  private fakedThisTrip = false;
   private dribbleChain = 0;
   /** Where the ball is in a player's hands, from the rendered skeleton (set by the view). */
   anchor: ((p: SimPlayer) => V3 | null) | null = null;
@@ -399,6 +413,8 @@ export class Match {
     this.ball = { kind: 'held', holder: p.id, dribbleT: 0 };
     p.hand = 1;
     this.afterDribble = false;
+    this.afterFake = null;
+    if (phase === 'advance') this.fakedThisTrip = false;
     this.dribbleChain = 0;
     this.phase = phase;
     this.phaseT = 0;
@@ -546,6 +562,12 @@ export class Match {
           this.phase = 'half';
           this.phaseT = 0;
         }
+      } else if (this.afterFake !== null) {
+        // After a pump fake: if he bit, go by him or rise into the space; if not, attack anyway.
+        const bit = this.afterFake;
+        this.afterFake = null;
+        if (bit && this.rnd() < 0.5) this.shoot(h, 'jumper');
+        else this.startDrive(h);
       } else if (this.afterDribble) {
         this.afterDribble = false;
         // Sometimes chain a second move (double crossover...), from the hand the ball is in now.
@@ -654,9 +676,9 @@ export class Match {
           if (dist < trigger + 2.5) h.urgency = Math.min(1, (DRIVE_ENTRY * (h.def.heightM / 1.81)) / this.topSpeed(h));
         }
         if (f === 'dunk' && dist < 2.4) this.shoot(h, 'dunk');
-        else if (f === 'layup' && dist < 2.2) this.shoot(h, 'layup');
+        else if (f === 'layup' && dist < 2.2) this.shoot(h, this.layupFor(h));
         else if (f === 'floater' && dist < 4.2 && dist > 2.6) this.shoot(h, 'floater');
-        else if (dist < 1.6) this.shoot(h, 'layup');
+        else if (dist < 1.6) this.shoot(h, this.layupFor(h));
         else if (this.phaseT > 3) this.driving = false;
       } else {
         // Hold near the spot, small dribble moves.
@@ -963,6 +985,12 @@ export class Match {
     const { chance, three } = this.makeChance(h);
     const value = chance * (three ? 3 : 2);
     const open = this.openness(h);
+    // A good look but a defender up close: show it and see if he flies by.
+    if (!this.fakedThisTrip && value > 0.9 && open < 1.2 && this.shotClock > 6 && this.rnd() < 0.12) {
+      this.fakedThisTrip = true;
+      this.pumpFake(h);
+      return;
+    }
     if (this.shotClock < 3.5 || (value > 0.95 && this.rnd() < (open > 1.8 ? 0.55 : 0.12))) {
       this.shoot(h);
       return;
@@ -982,6 +1010,46 @@ export class Match {
       return;
     }
     this.passOrReset(h);
+  }
+
+  /**
+   * Which layup: off the right foot with the left hand on the left side of the rim, and a
+   * euro step when a defender is standing in the way of the last steps.
+   */
+  private layupFor(h: SimPlayer): MoveName {
+    const hoop = attackHoop(h.team);
+    const ux = hoop.x - h.x;
+    const uz = hoop.z - h.z;
+    const l = Math.hypot(ux, uz) || 1;
+    // Left side of the rim as the attack sees it (facing the baseline down the court): the
+    // court's own left, not the line from the player to the rim (that has no side).
+    const leftSide = (h.z - hoop.z) * -dirOf(h.team) > 0.3;
+    const inTheWay = this.players.some((q) => {
+      if (q.team === h.team) return false;
+      const qx = q.x - h.x;
+      const qz = q.z - h.z;
+      const d = Math.hypot(qx, qz);
+      return d < 2 && (qx * ux + qz * uz) / (l * (d || 1)) > 0.7;
+    });
+    if (inTheWay && this.rnd() < 0.55 + (h.def.r.speed - 70) / 100) return leftSide ? 'eurostepL' : 'eurostep';
+    return leftSide ? 'layupL' : 'layup';
+  }
+
+  /** Shot fake: the defender may leave his feet (a contest jump at nothing) and lose a beat. */
+  private pumpFake(h: SimPlayer) {
+    this.startMove(h, 'pumpfake', movePlan('pumpfake', h.x, h.z, attackHoop(h.team), h.def.heightM));
+    const d = this.defenderOf(h);
+    let bit = false;
+    if (Math.hypot(d.x - h.x, d.z - h.z) < 2.2 && d.action === 'none' && this.rnd() < 0.6 - d.def.r.def / 250) {
+      bit = true;
+      d.action = 'contest';
+      d.actionT = 0;
+      d.stance = false;
+      d.contest = { of: h.id, aim: { x: h.x, y: h.def.heightM * 1.3, z: h.z }, jumpAt: 0.12 };
+      d.stunT = Math.max(d.stunT, 1.0);
+    }
+    this.afterFake = bit;
+    this.log(`${h.def.name}의 슛 페이크${bit ? ` — ${d.def.name}가 떴다!` : ''}`, h.team);
   }
 
   private dribbleMove(h: SimPlayer, move: MoveName) {
@@ -1105,16 +1173,24 @@ export class Match {
     const open = this.openness(h);
     const mc = this.makeChance(h);
     let chance = mc.chance;
-    const three = mc.three;
+    let three = mc.three;
     let move: MoveName = forced ?? 'jumper';
     if (!forced) {
-      if (dist < 2.2) move = 'layup';
+      if (dist < 2.2) move = this.layupFor(h);
       else if (!three && dist < 6.5 && open < 1.5 && this.rnd() < 0.55) move = 'fadeaway';
+      // A tight defender and a shooter's touch: step back to make room (often to the arc).
+      else if (open < 1.4 && dist > 4.2 && this.rnd() < (Math.max(h.def.r.three, h.def.r.mid) - 55) / 120) move = 'stepback';
+    }
+    if (move === 'stepback') {
+      const end = movePos(movePlan(move, h.x, h.z, hoop, h.def.heightM), move, MOVE_TIMING.stepback.release);
+      three = isThree(end.x, end.z, hoop);
+      // The space it makes against the harder footwork.
+      chance = Math.max(0.05, chance + 0.04 - (three && !mc.three ? 0.06 : 0));
     }
     if (move === 'dunk') chance = 0.92;
     else if (move === 'floater') chance = Math.max(0.2, Math.min(0.62, 0.3 + h.def.r.inside / 400 + (open - 1.5) * 0.04));
     else if (move === 'fadeaway') chance = Math.min(0.6, chance + 0.05);
-    else if (move === 'layup') chance = Math.max(0.35, chance);
+    else if (RIM_FINISH.has(move)) chance = Math.max(0.35, chance + (move.startsWith('euro') ? 0.06 : 0));
 
     const timing = MOVE_TIMING[move];
     const ux = (hoop.x - h.x) / (dist || 1);
@@ -1130,7 +1206,7 @@ export class Match {
     this.shotFoul = null;
     if (c && c.contest?.jumpAt !== null) {
       const cd = Math.hypot(c.x - h.x, c.z - h.z);
-      const rim = move === 'layup' || move === 'dunk' || move === 'floater';
+      const rim = RIM_FINISH.has(move) || move === 'floater';
       const p = (rim ? 0.24 : 0.08) * (cd < 1.2 ? 1.3 : 0.8) * (1.15 - c.def.r.def / 200);
       if (this.rnd() < p) {
         this.shotFoul = c.id;
@@ -1142,7 +1218,7 @@ export class Match {
     const ang = this.rnd() * Math.PI * 2;
     const off = make ? this.rnd() * 0.04 : RIM_R * (1.02 + this.rnd() * 0.35);
     const target = { x: hoop.x + Math.cos(ang) * off, y: hoop.y, z: hoop.z + Math.sin(ang) * off };
-    const T = move === 'floater' ? 0.95 + dist * 0.06 : move === 'layup' ? 0.5 : move === 'dunk' ? 0.3 : 0.7 + dist * 0.075;
+    const T = move === 'floater' ? 0.95 + dist * 0.06 : move === 'dunk' ? 0.3 : RIM_FINISH.has(move) ? 0.5 : 0.7 + dist * 0.075;
     this.ball = { kind: 'shot', shooter: h.id, t: -timing.release, dur: T, three, touched: false, move };
     this.pendingShot = { target, T, dunk: move === 'dunk' ? { make, ux, uz } : null };
     h.stats.fga++;
@@ -1542,6 +1618,12 @@ export class Match {
       p.stunT = Math.max(0, p.stunT - dt);
       if (p.action === 'move' && p.move && p.actionT > MOVE_TIMING[p.move].dur) {
         if (isDribbleMove(p.move)) p.hand = endHand(p.move);
+        // Leave the move at the speed its travel ends with (a burst out of a hesitation...).
+        const dur = MOVE_TIMING[p.move].dur;
+        const a = movePos(p.movePlan, p.move, dur - 0.02);
+        const b2 = movePos(p.movePlan, p.move, dur);
+        p.vx = (b2.x - a.x) / 0.02;
+        p.vz = (b2.z - a.z) / 0.02;
         p.action = 'none';
         p.move = null;
       }
