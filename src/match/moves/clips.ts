@@ -164,17 +164,117 @@ const jumper: MoveDef = {
 
 // ---- Pull-up jumper: off the dribble at speed, a hop into a two-foot jump stop, then up ----
 /** Shift keys later by `dt` and forward by `dz` on the floor (feet and travel). */
-function shiftKeys(keys: Key[], dt: number, dz: number): Key[] {
+function shiftKeys(keys: Key[], dt: number, dz: number, dx = 0): Key[] {
   let travel = 0;
   return keys.map((k) => {
     const pose: Partial<Pose> = { ...k.pose };
-    if (pose.footR) pose.footR = [pose.footR[0], pose.footR[1], pose.footR[2] + dz];
-    if (pose.footL) pose.footL = [pose.footL[0], pose.footL[1], pose.footL[2] + dz];
+    if (pose.footR) pose.footR = [pose.footR[0] + dx, pose.footR[1], pose.footR[2] + dz];
+    if (pose.footL) pose.footL = [pose.footL[0] + dx, pose.footL[1], pose.footL[2] + dz];
     if (k.pose.travel) travel = k.pose.travel[1];
-    pose.travel = [0, travel + dz];
+    pose.travel = [dx, travel + dz];
     return { t: k.t + dt, pose };
   });
 }
+
+// ---- Turning poses (back to the basket) ------------------------------------------------------
+type V3 = [number, number, number];
+/** Rotate a vector about the vertical by `deg` (positive turns +Z towards +X: to the character's left). */
+function rotY(v: V3, deg: number): V3 {
+  const r = (deg * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+}
+/** The body as if facing +Z, every field the rig turns (feet relative to the body). */
+type Body = {
+  hips: V3;
+  hipsRot: V3;
+  spine: V3;
+  head: V3;
+  handR: V3;
+  handL: V3;
+  elbowR: V3;
+  elbowL: V3;
+  palmR: V3;
+  palmL: V3;
+  fingersR: V3;
+  fingersL: V3;
+  footR: V3;
+  footL: V3;
+  kneeR: V3;
+  kneeL: V3;
+  toeR: V3;
+  toeL: V3;
+  curlR: number;
+  curlL: number;
+};
+/**
+ * A key for a body turned by `yaw` degrees and moved by `travel` on the floor. Every
+ * direction and position turns with it; feet go to the floor frame, except pinned ones,
+ * which are given in that frame directly (a pivot foot stays exactly where it is).
+ */
+function turned(t: number, yaw: number, travel: [number, number], b: Body, pin: { R?: V3; L?: V3 } = {}, extra: Partial<Key> = {}): Key {
+  const onFloor = (f: V3): V3 => {
+    const r = rotY(f, yaw);
+    return [r[0] + travel[0], r[1], r[2] + travel[1]];
+  };
+  return {
+    t,
+    ...extra,
+    pose: {
+      hips: rotY(b.hips, yaw),
+      hipsRot: [b.hipsRot[0], b.hipsRot[1] + yaw, b.hipsRot[2]],
+      spine: b.spine,
+      head: b.head,
+      handR: rotY(b.handR, yaw),
+      handL: rotY(b.handL, yaw),
+      elbowR: rotY(b.elbowR, yaw),
+      elbowL: rotY(b.elbowL, yaw),
+      palmR: rotY(b.palmR, yaw),
+      palmL: rotY(b.palmL, yaw),
+      fingersR: rotY(b.fingersR, yaw),
+      fingersL: rotY(b.fingersL, yaw),
+      footR: pin.R ?? onFloor(b.footR),
+      footL: pin.L ?? onFloor(b.footL),
+      kneeR: rotY(b.kneeR, yaw),
+      kneeL: rotY(b.kneeL, yaw),
+      toeR: rotY(b.toeR, yaw),
+      toeL: rotY(b.toeL, yaw),
+      curlR: b.curlR,
+      curlL: b.curlL,
+      travel,
+    },
+  };
+}
+/** Where a body-relative foot lands on the floor for a given turn and travel. */
+function floorAt(f: V3, yaw: number, travel: [number, number]): V3 {
+  const r = rotY(f, yaw);
+  return [r[0] + travel[0], r[1], r[2] + travel[1]];
+}
+
+/** Posting up: back to the basket, low and wide, ball high and tight in both hands. */
+const POST: Body = {
+  hips: [0, 0.82, -0.04],
+  hipsRot: [14, 0, 0],
+  spine: [10, 0, 0],
+  head: [-6, 0, 0],
+  handR: [-0.12, 1.15, 0.25],
+  handL: [0.12, 1.15, 0.25],
+  elbowR: [-1, -0.4, -0.3],
+  elbowL: [1, -0.4, -0.3],
+  palmR: [1, 0, 0],
+  palmL: [-1, 0, 0],
+  fingersR: [0, 0.3, 1],
+  fingersL: [0, 0.3, 1],
+  footR: [-0.26, 0.086, 0],
+  footL: [0.26, 0.086, 0],
+  kneeR: [-0.3, 0, 1],
+  kneeL: [0.3, 0, 1],
+  toeR: [0, -0.55, 1],
+  toeL: [0, -0.55, 1],
+  curlR: 0.15,
+  curlL: 0.15,
+};
 /** Speed the pull-up is keyed to come in at (m/s, model scale). */
 export const PULLUP_ENTRY = 3.0;
 const PULLUP_STOP = 0.25; // when the jump shot proper starts
@@ -1082,6 +1182,225 @@ const pumpfake: MoveDef = {
   ball: [[0, 'both']],
 };
 
+// ---- Post moves: start with the back to the basket (turned 180), end facing a new way ----------
+
+/**
+ * Hook shot (right hand): step the left foot across towards the middle, turn the left
+ * shoulder to the rim, go up off the left foot with the right knee, and sweep the ball up
+ * over the head on a straight arm, released at the top.
+ */
+const hook: MoveDef = (() => {
+  const R0 = floorAt(POST.footR, 180, [0, 0]);
+  const Lplant = floorAt([0.2, 0.086, 0.05], 270, [-0.2, 0.1]);
+  const up = (y: number): V3 => [Lplant[0], y, Lplant[2]];
+  return {
+    keys: [
+      turned(0, 180, [0, 0], POST),
+      // Left foot steps across (in the air), turning; right foot is the pivot.
+      turned(0.2, 225, [-0.1, 0.05], { ...POST, footL: [0.22, 0.16, 0.15], handR: [-0.2, 1.2, 0.2], handL: [0.08, 1.2, 0.22] }, { R: R0 }),
+      // Left foot down, shoulder to the rim, ball to the right hand at the side.
+      turned(
+        0.35,
+        260,
+        [-0.2, 0.1],
+        { ...POST, hips: [0, 0.84, -0.02], handR: [-0.3, 1.25, 0.08], palmR: [0.3, 1, 0], fingersR: [0, 0.3, 1], handL: [0.12, 1.3, 0.2] },
+        { R: R0, L: Lplant },
+      ),
+      // Up off the left foot, right knee driving, the arm sweeping up and over.
+      turned(
+        0.5,
+        270,
+        [-0.4, 0.2],
+        {
+          ...POST,
+          hips: [0, 1.08, 0],
+          hipsRot: [2, 0, -6],
+          spine: [0, 0, -6],
+          head: [-12, 25, 0],
+          handR: [-0.42, 1.85, -0.02],
+          palmR: [0.6, 0.8, 0],
+          fingersR: [-0.3, 1, 0],
+          elbowR: [-1, 0, -0.3],
+          handL: [0.42, 1.45, 0.12],
+          palmL: [1, 0, 0.2],
+          fingersL: [0.3, 0.8, 0.3],
+          footR: [-0.15, 0.5, 0.25],
+          kneeR: [0, 0.3, 1],
+          toeL: pointed,
+        },
+        { L: up(0.2) },
+      ),
+      // Release at the top, arm straight over the head, wrist towards the rim.
+      turned(
+        0.62,
+        270,
+        [-0.45, 0.22],
+        {
+          ...POST,
+          hips: [0, 1.22, 0],
+          hipsRot: [0, 0, -8],
+          spine: [0, 0, -8],
+          head: [-14, 30, 0],
+          handR: [-0.06, 2.3, 0.0],
+          palmR: [1, 0.3, 0],
+          fingersR: [0.3, 1, 0],
+          elbowR: [-1, 0.2, -0.2],
+          handL: [0.45, 1.45, 0.1],
+          palmL: [1, 0, 0.2],
+          fingersL: [0.3, 0.8, 0.3],
+          footR: [-0.15, 0.6, 0.25],
+          footL: [0.18, 0.3, 0.05],
+          kneeR: [0, 0.3, 1],
+          toeL: pointed,
+          toeR: pointed,
+        },
+      ),
+      turned(
+        0.75,
+        270,
+        [-0.48, 0.24],
+        {
+          ...POST,
+          hips: [0, 1.18, 0],
+          hipsRot: [0, 0, -6],
+          spine: [0, 0, -6],
+          head: [-10, 25, 0],
+          handR: [0.12, 2.22, 0.0],
+          palmR: [0.6, -0.6, 0],
+          fingersR: [1, -0.2, 0],
+          elbowR: [-1, 0.2, -0.2],
+          handL: [0.42, 1.4, 0.1],
+          palmL: [1, 0, 0.2],
+          fingersL: [0.3, 0.8, 0.3],
+          footR: [-0.15, 0.45, 0.2],
+          footL: [0.18, 0.25, 0.05],
+          kneeR: [0, 0.3, 1],
+          toeL: pointed,
+          toeR: pointed,
+        },
+      ),
+      // Land on both feet, still side-on.
+      turned(1.0, 270, [-0.5, 0.25], { ...POST, hips: [0, 0.86, -0.02], footR: [-0.18, 0.086, 0], footL: [0.18, 0.086, 0], handR: [-0.24, 1.2, 0.1], handL: [0.24, 1.2, 0.1] }),
+      turned(1.3, 270, [-0.5, 0.25], { ...POST, hips: [0, 0.9, -0.04], hipsRot: [6, 0, 0], spine: [4, 0, 0], head: [0, 0, 0], footR: [-0.18, 0.086, 0], footL: [0.18, 0.086, 0], handR: [-0.26, 1.0, 0.04], handL: [0.26, 1.0, 0.04], fingersR: [0, -1, 0.1], fingersL: [0, -1, 0.1], palmR: [1, 0, 0], palmL: [-1, 0, 0] }),
+    ],
+    ball: [
+      [0, 'both'],
+      [0.35, 'R'],
+      [0.62, 'free'],
+    ],
+  };
+})();
+
+/**
+ * Drop step: pivot on the left foot and drop the right foot back round the defender,
+ * towards the rim; bring the left through into a two-foot stop, then power up with both
+ * hands.
+ */
+const dropstep: MoveDef = (() => {
+  const L0 = floorAt(POST.footL, 180, [0, 0]);
+  const Rdrop = floorAt([-0.22, 0.086, 0.2], 330, [0.06, 0.34]);
+  const R0 = floorAt(POST.footR, 180, [0, 0]);
+  // On the way round: most of the way there, off the floor.
+  const Rswing: V3 = [R0[0] + (Rdrop[0] - R0[0]) * 0.7, 0.2, R0[2] + (Rdrop[2] - R0[2]) * 0.7];
+  const Lstop = floorAt([0.18, 0.086, 0.02], 360, [0.15, 0.7]);
+  const Rstop = Rdrop;
+  // The left foot comes through off the floor, most of the way to its spot.
+  const Lthrough: V3 = [L0[0] + (Lstop[0] - L0[0]) * 0.85, 0.22, L0[2] + (Lstop[2] - L0[2]) * 0.85];
+  return {
+    keys: [
+      turned(0, 180, [0, 0], POST),
+      // Right foot lifts and swings round, pivoting on the left.
+      turned(0.22, 260, [0.06, 0.18], { ...POST, hips: [0, 0.8, 0], handR: [-0.13, 1.1, 0.28], handL: [0.13, 1.1, 0.28] }, { L: L0, R: Rswing }),
+      // Right foot down past the defender, nearly facing the rim.
+      // (the pivot heel peels up as the body comes round over the dropped foot)
+      turned(0.4, 330, [0.06, 0.34], { ...POST, hips: [0, 0.78, 0.02], handR: [-0.13, 1.05, 0.3], handL: [0.13, 1.05, 0.3], toeL: pointed }, { L: [L0[0], 0.13, L0[2]], R: Rdrop }),
+      // Left foot comes through...
+      turned(0.5, 350, [0.12, 0.58], { ...POST, hips: [0, 0.76, 0.02] }, { R: Rstop, L: Lthrough }),
+      // ...into a two-foot stop, loaded, ball down low and strong.
+      turned(
+        0.6,
+        360,
+        [0.15, 0.7],
+        { ...POST, hips: [0, 0.72, 0.0], hipsRot: [22, 0, 0], spine: [14, 0, 0], head: [-14, 0, 0], handR: [-0.13, 0.95, 0.3], handL: [0.13, 0.95, 0.3] },
+        { R: Rstop, L: Lstop },
+      ),
+      // Power up off both feet, both hands to the rim.
+      turned(
+        0.76,
+        360,
+        [0.15, 0.82],
+        {
+          ...POST,
+          hips: [0, 1.12, 0.04],
+          hipsRot: [0, 0, 0],
+          spine: [-4, 0, 0],
+          head: [-22, 0, 0],
+          handR: [-0.12, 2.15, 0.35],
+          handL: [0.12, 2.15, 0.35],
+          palmR: [1, 0, 0],
+          palmL: [-1, 0, 0],
+          fingersR: [0, 1, 0.3],
+          fingersL: [0, 1, 0.3],
+          elbowR: [-0.5, -1, -0.3],
+          elbowL: [0.5, -1, -0.3],
+          footR: [-0.16, 0.3, 0.05],
+          footL: [0.16, 0.3, 0.0],
+          toeR: pointed,
+          toeL: pointed,
+        },
+      ),
+      turned(
+        0.86,
+        360,
+        [0.15, 0.88],
+        {
+          ...POST,
+          hips: [0, 1.3, 0.06],
+          hipsRot: [0, 0, 0],
+          spine: [-4, 0, 0],
+          head: [-24, 0, 0],
+          handR: [-0.1, 2.32, 0.42],
+          handL: [0.1, 2.32, 0.42],
+          palmR: [1, 0.2, 0.3],
+          palmL: [-1, 0.2, 0.3],
+          fingersR: [0, 1, 0.4],
+          fingersL: [0, 1, 0.4],
+          elbowR: [-0.5, -1, -0.3],
+          elbowL: [0.5, -1, -0.3],
+          footR: [-0.16, 0.36, 0.05],
+          footL: [0.16, 0.36, 0.0],
+          toeR: pointed,
+          toeL: pointed,
+        },
+      ),
+      turned(1.15, 360, [0.15, 0.95], { ...POST, hips: [0, 0.84, 0.0], hipsRot: [10, 0, 0], spine: [6, 0, 0], footR: [-0.16, 0.086, 0.02], footL: [0.16, 0.086, -0.02], handR: [-0.24, 1.25, 0.2], handL: [0.24, 1.25, 0.2] }),
+      turned(1.45, 360, [0.15, 0.95], { ...POST, hips: [0, 0.9, -0.04], hipsRot: [6, 0, 0], spine: [4, 0, 0], head: [0, 0, 0], footR: [-0.16, 0.086, 0.02], footL: [0.16, 0.086, -0.02], handR: [-0.26, 1.0, 0.04], handL: [0.26, 1.0, 0.04], fingersR: [0, -1, 0.1], fingersL: [0, -1, 0.1], palmR: [1, 0, 0], palmL: [-1, 0, 0] }),
+    ],
+    ball: [
+      [0, 'both'],
+      [0.84, 'free'],
+    ],
+  };
+})();
+
+/** Turnaround jumper: pivot on the left foot to face the rim, square up and rise. */
+const turnaround: MoveDef = (() => {
+  // Turning the other way round (-180 to 0) so it runs straight into the jump shot's keys.
+  const L0 = floorAt(POST.footL, -180, [0, 0]);
+  const sq = jumper.keys[0].pose;
+  // Square stance at the end with the left foot still on its spot: the body has moved.
+  const dx = L0[0] - sq.footL![0];
+  const dz = L0[2] - sq.footL![2];
+  return {
+    keys: [
+      turned(0, -180, [0, 0], POST),
+      turned(0.15, -100, [dx * 0.5, dz * 0.5], { ...POST, footR: [-0.25, 0.17, 0.12], hips: [0, 0.84, -0.04] }, { L: L0 }),
+      ...shiftKeys(jumper.keys, 0.32, dz, dx).map((k, i) => (i === 0 ? { ...k, pose: { ...k.pose, footL: L0 } } : k)),
+    ],
+    ball: [[0, 'both'], ...jumper.ball.slice(1).map(([t, h]) => [t + 0.32, h] as [number, BallHold])],
+  };
+})();
+
 // ---- Mirroring: left-handed versions of the dribble moves ------------------------------------
 type V = [number, number, number];
 const flipX = (v: V): V => [-v[0], v[1], v[2]];
@@ -1142,7 +1461,23 @@ export const MOVE_CLIPS = {
   // Finishing with the left hand on the left side of the rim (off the right foot).
   layupL: mirrorMove(layup),
   eurostepL: mirrorMove(eurostep),
+  hook,
+  hookL: mirrorMove(hook),
+  dropstep,
+  dropstepL: mirrorMove(dropstep),
+  turnaround,
+  turnaroundL: mirrorMove(turnaround),
 } as const;
+
+/** The way a move leaves the body turned relative to where it started (degrees, left +). */
+export function endYaw(m: MoveName): number {
+  const ks = MOVE_CLIPS[m].keys;
+  let y = 0;
+  for (const k of ks) if (k.pose.hipsRot) y = k.pose.hipsRot[1];
+  return y;
+}
+/** Post moves start with the back to the basket (the clip turns the body round). */
+export const POST_MOVES = new Set<string>(['hook', 'hookL', 'dropstep', 'dropstepL', 'turnaround', 'turnaroundL']);
 export type MoveName = keyof typeof MOVE_CLIPS;
 
 /** Locomotion loops (not moves): name -> clip keys and the ground speed they are keyed at (m/s, model scale). */

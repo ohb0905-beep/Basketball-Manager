@@ -4,7 +4,7 @@
 // engine holds it in hands, carries passes kinematically and launches shots with a real
 // velocity, then reads where it goes.
 import { COURT, HOOP, hoopCenter } from '../court/spec';
-import { MOVE_CLIPS, DRIBBLE_MOVES, DRIVE_ENTRY, PULLUP_ENTRY, dribbleFor, endHand, entrySpeed, isDribbleMove, type MoveName } from './moves/clips';
+import { MOVE_CLIPS, DRIBBLE_MOVES, DRIVE_ENTRY, POST_MOVES, PULLUP_ENTRY, dribbleFor, endHand, endYaw, entrySpeed, isDribbleMove, type MoveName } from './moves/clips';
 import { PoseTrack } from './moves/keys';
 import type { PlayerDef, TeamDef } from './roster';
 
@@ -28,6 +28,12 @@ export const MOVE_LABEL: Record<MoveName, string> = {
   hesitation: '헤지테이션',
   hesitationL: '왼손 헤지테이션',
   pumpfake: '슛 페이크',
+  hook: '훅슛',
+  hookL: '왼손 훅슛',
+  dropstep: '드롭스텝',
+  dropstepL: '드롭스텝',
+  turnaround: '턴어라운드 점프슛',
+  turnaroundL: '턴어라운드 점프슛',
   floater: '플로터',
   layup: '레이업',
   dunk: '덩크',
@@ -40,7 +46,7 @@ export const MOVE_LABEL: Record<MoveName, string> = {
 };
 
 /** Finishes that go all the way to the rim (layups in every hand and step, dunks). */
-export const RIM_FINISH = new Set<MoveName>(['layup', 'layupL', 'eurostep', 'eurostepL', 'dunk']);
+export const RIM_FINISH = new Set<MoveName>(['layup', 'layupL', 'eurostep', 'eurostepL', 'dunk', 'dropstep', 'dropstepL']);
 
 /** Each move's keys compiled once, for its travel and air time. */
 const TRACKS = Object.fromEntries(Object.entries(MOVE_CLIPS).map(([n, d]) => [n, new PoseTrack(d.keys)])) as Record<MoveName, PoseTrack>;
@@ -294,6 +300,8 @@ export class Match {
   private afterDribble = false;
   /** After a pump fake: whether the defender bit (null: no fake pending). */
   private afterFake: boolean | null = null;
+  /** A big posting up: backing down with his back to the basket until he makes his move. */
+  private post: { id: number; t: number; until: number } | null = null;
   /** One pump fake a possession (it stops working after that). */
   private fakedThisTrip = false;
   private dribbleChain = 0;
@@ -414,6 +422,7 @@ export class Match {
     p.hand = 1;
     this.afterDribble = false;
     this.afterFake = null;
+    this.post = null;
     if (phase === 'advance') this.fakedThisTrip = false;
     this.dribbleChain = 0;
     this.phase = phase;
@@ -562,6 +571,8 @@ export class Match {
           this.phase = 'half';
           this.phaseT = 0;
         }
+      } else if (this.post && this.post.id === h.id) {
+        this.stepPost(h, dt);
       } else if (this.afterFake !== null) {
         // After a pump fake: if he bit, go by him or rise into the space; if not, attack anyway.
         const bit = this.afterFake;
@@ -995,6 +1006,19 @@ export class Match {
       this.shoot(h);
       return;
     }
+    // Feed the post: a big sealed on the block with his man behind him.
+    for (const q of this.players) {
+      if (q.team !== h.team || q === h || (q.def.pos !== 'C' && q.def.pos !== 'PF')) continue;
+      const hp = attackHoop(h.team);
+      const qd = Math.hypot(q.x - hp.x, q.z - hp.z);
+      const dq = this.defenderOf(q);
+      const fronted = Math.hypot(dq.x - hp.x, dq.z - hp.z) > qd; // defender between ball and him
+      if (qd < 4.4 && !fronted && this.phaseT > 1 && this.rnd() < 0.08 + q.def.r.inside / 900) {
+        this.log(`${h.def.name} → ${q.def.name} 포스트 엔트리`, h.team);
+        this.pass(h, q);
+        return;
+      }
+    }
     // Call a pick-and-roll from the top of the floor.
     if (!this.pnr && this.phaseT > 1.5 && Math.hypot(h.x - attackHoop(h.team).x, h.z - attackHoop(h.team).z) > 6 && this.rnd() < 0.3) {
       if (this.startPnr(h)) return;
@@ -1035,6 +1059,40 @@ export class Match {
     return leftSide ? 'layupL' : 'layup';
   }
 
+  /**
+   * Posting up: back down a step at a time (back to the basket), then go to a move: a hook
+   * over the defender, a drop step round him, or a turnaround jumper. Too long or too
+   * crowded and it goes back out.
+   */
+  private stepPost(h: SimPlayer, dt: number) {
+    const p = this.post!;
+    p.t += dt;
+    const hoop = attackHoop(h.team);
+    const dist = Math.hypot(h.x - hoop.x, h.z - hoop.z);
+    if (dist > 2.1) {
+      h.tx = h.x + ((hoop.x - h.x) / dist) * 0.5;
+      h.tz = h.z + ((hoop.z - h.z) / dist) * 0.5;
+      h.urgency = 0.16;
+    } else {
+      h.tx = h.x;
+      h.tz = h.z;
+    }
+    h.stance = true; // low, wide, sitting into the defender
+    if (p.t < p.until && dist > 1.9) return;
+    h.stance = false;
+    this.post = null;
+    if (this.shotClock < 2 || this.rnd() < 0.12) {
+      this.passOrReset(h);
+      return;
+    }
+    // Which way: the side of the lane decides the hand (the middle is the hook's way).
+    const side = (h.z - hoop.z) * -dirOf(h.team) > 0 ? 'L' : '';
+    const r = this.rnd();
+    const hookP = 0.25 + h.def.r.inside / 250;
+    const move = r < hookP ? 'hook' : r < hookP + 0.3 ? 'dropstep' : 'turnaround';
+    this.shoot(h, `${move}${side}` as MoveName);
+  }
+
   /** Shot fake: the defender may leave his feet (a contest jump at nothing) and lose a beat. */
   private pumpFake(h: SimPlayer) {
     this.startMove(h, 'pumpfake', movePlan('pumpfake', h.x, h.z, attackHoop(h.team), h.def.heightM));
@@ -1066,6 +1124,9 @@ export class Match {
   }
 
   private startMove(h: SimPlayer, move: MoveName, plan: MovePlan) {
+    // Post moves start back to the basket: the clip itself turns the body, so the player's
+    // facing goes straight to the rim (the clip's 180 degrees keep the look unchanged).
+    if (POST_MOVES.has(move)) h.facing = Math.atan2(plan.ux, plan.uz);
     h.action = 'move';
     h.move = move;
     h.moveSeq++;
@@ -1181,6 +1242,8 @@ export class Match {
       // A tight defender and a shooter's touch: step back to make room (often to the arc).
       else if (open < 1.4 && dist > 4.2 && this.rnd() < (Math.max(h.def.r.three, h.def.r.mid) - 55) / 120) move = 'stepback';
     }
+    if (move === 'hook' || move === 'hookL') chance = Math.max(0.2, Math.min(0.62, 0.32 + h.def.r.inside / 400 + (open - 1.2) * 0.05));
+    else if (move === 'turnaround' || move === 'turnaroundL') chance = Math.max(0.12, chance - 0.02);
     if (move === 'stepback') {
       const end = movePos(movePlan(move, h.x, h.z, hoop, h.def.heightM), move, MOVE_TIMING.stepback.release);
       three = isThree(end.x, end.z, hoop);
@@ -1206,7 +1269,7 @@ export class Match {
     this.shotFoul = null;
     if (c && c.contest?.jumpAt !== null) {
       const cd = Math.hypot(c.x - h.x, c.z - h.z);
-      const rim = RIM_FINISH.has(move) || move === 'floater';
+      const rim = RIM_FINISH.has(move) || move === 'floater' || move === 'hook' || move === 'hookL';
       const p = (rim ? 0.24 : 0.08) * (cd < 1.2 ? 1.3 : 0.8) * (1.15 - c.def.r.def / 200);
       if (this.rnd() < p) {
         this.shotFoul = c.id;
@@ -1218,7 +1281,7 @@ export class Match {
     const ang = this.rnd() * Math.PI * 2;
     const off = make ? this.rnd() * 0.04 : RIM_R * (1.02 + this.rnd() * 0.35);
     const target = { x: hoop.x + Math.cos(ang) * off, y: hoop.y, z: hoop.z + Math.sin(ang) * off };
-    const T = move === 'floater' ? 0.95 + dist * 0.06 : move === 'dunk' ? 0.3 : RIM_FINISH.has(move) ? 0.5 : 0.7 + dist * 0.075;
+    const T = move === 'floater' || move === 'hook' || move === 'hookL' ? 0.95 + dist * 0.06 : move === 'dunk' ? 0.3 : RIM_FINISH.has(move) ? 0.5 : 0.7 + dist * 0.075;
     this.ball = { kind: 'shot', shooter: h.id, t: -timing.release, dur: T, three, touched: false, move };
     this.pendingShot = { target, T, dunk: move === 'dunk' ? { make, ux, uz } : null };
     h.stats.fga++;
@@ -1266,7 +1329,8 @@ export class Match {
       if (p.team === this.offense || p.action === 'contest') continue;
       const man = this.manOf(p);
       const onBall = man === h;
-      const gap = onBall ? 1.1 : 1.5 + Math.min(2, Math.hypot(man.x - hoopDef.x, man.z - hoopDef.z) * 0.12);
+      const posted = this.post?.id === man.id;
+      const gap = posted ? 0.62 : onBall ? 1.1 : 1.5 + Math.min(2, Math.hypot(man.x - hoopDef.x, man.z - hoopDef.z) * 0.12);
       const ax = hoopDef.x - man.x;
       const az = hoopDef.z - man.z;
       const l = Math.hypot(ax, az) || 1;
@@ -1494,6 +1558,12 @@ export class Match {
             toP.actionT = 0;
             this.give(toP, this.phase === 'advance' ? 'advance' : 'half');
             this.decideT = 0.25 + this.rnd() * 0.4; // catch and shoot / swing quickly
+            // A big catching it on the block goes to work with his back to the basket.
+            const hp = attackHoop(toP.team);
+            if (this.phase === 'half' && (toP.def.pos === 'C' || toP.def.pos === 'PF') && Math.hypot(toP.x - hp.x, toP.z - hp.z) < 4.6 && this.rnd() < 0.8) {
+              this.post = { id: toP.id, t: 0, until: 1.0 + this.rnd() * 1.8 };
+              this.log(`${toP.def.name}, 포스트업`, toP.team);
+            }
           }
         }
         break;
@@ -1624,6 +1694,8 @@ export class Match {
         const b2 = movePos(p.movePlan, p.move, dur);
         p.vx = (b2.x - a.x) / 0.02;
         p.vz = (b2.z - a.z) / 0.02;
+        // A move that ends turned (a hook ends side-on) leaves the player facing that way.
+        p.facing += (endYaw(p.move) * Math.PI) / 180;
         p.action = 'none';
         p.move = null;
       }
@@ -1699,6 +1771,7 @@ export class Match {
       else if (this.holder === p) {
         const hoop = attackHoop(p.team);
         face = Math.atan2(hoop.x - p.x, hoop.z - p.z);
+        if (this.post?.id === p.id) face += Math.PI; // back to the basket
       } else face = Math.atan2(bp.x - p.x, bp.z - p.z);
       let df = face - p.facing;
       while (df > Math.PI) df -= 2 * Math.PI;

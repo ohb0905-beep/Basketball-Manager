@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { FixedStepper, STEP_SEC } from '../physics/world';
 import type { Avatar } from './avatars';
 import { MOVE_LABEL, MOVE_TIMING, attackHoop, launchVelocity, movePlan, movePos, type BallBody, type Match, type SimPlayer } from './engine';
-import { DRIBBLE_MOVES, dribbleFor, endHand, entrySpeed, isDribbleMove, type DribbleMove, type MoveName } from './moves/clips';
+import { DRIBBLE_MOVES, dribbleFor, endHand, endYaw, entrySpeed, isDribbleMove, type DribbleMove, type MoveName } from './moves/clips';
 
 export type DemoDeps = {
   match: Match;
@@ -18,7 +18,7 @@ export type DemoDeps = {
 };
 
 type View = 'side' | 'front' | 'back' | 'high';
-const SHOTS: MoveName[] = ['jumper', 'pullup', 'stepback', 'fadeaway', 'floater', 'layup', 'layupL', 'eurostep', 'dunk'];
+const SHOTS: MoveName[] = ['jumper', 'pullup', 'stepback', 'fadeaway', 'floater', 'layup', 'layupL', 'eurostep', 'dunk', 'hook', 'dropstep', 'turnaround'];
 /** Moves that keep the ball (no release): the ball stays in the hands after them. */
 const OTHER: MoveName[] = ['pumpfake'];
 /** Distance from the rim where each move starts. */
@@ -37,6 +37,9 @@ const START_DIST: Record<string, number> = {
   layupL: 2.7,
   eurostep: 3.0,
   pumpfake: 6.0,
+  hook: 2.8,
+  dropstep: 2.6,
+  turnaround: 3.4,
 };
 const VIEW_LABEL: Record<View, string> = { side: '옆', front: '앞', back: '뒤', high: '위' };
 
@@ -261,7 +264,8 @@ export function createDemo(d: DemoDeps) {
     const at = movePos(s.movePlan, r.move, s.actionT);
     s.x = at.x;
     s.z = at.z;
-    s.facing = Math.atan2(hoop.x - s.x, hoop.z - s.z);
+    // Facing the rim; after a move that ends turned (a hook), keep the turn it ends with.
+    s.facing = Math.atan2(hoop.x - s.x, hoop.z - s.z) + (r.t > timing.dur ? (endYaw(r.move) * Math.PI) / 180 : 0);
     const avatar = d.avatars[r.pid];
     avatar.update(s, r.t > end - 1e-6 && !loop ? 0 : sdt, false);
 
