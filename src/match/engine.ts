@@ -177,7 +177,8 @@ export type SimPlayer = {
   /** In a defensive stance (crouch). */
   stance: boolean;
   urgency: number;
-  stats: { pts: number; reb: number; ast: number; fgm: number; fga: number; tpm: number; tpa: number; stl: number; tov: number; ftm: number; fta: number; pf: number };
+  /** The current player's stats (they follow the player to the bench and back). */
+  stats: Stats;
   /**
    * Contesting a shot (action 'contest'): `aim` is where the hand goes (the ball), `of` the
    * shooter, `jumpAt` when the jump starts (actionT, s) so it peaks at the release, or null
@@ -214,6 +215,20 @@ type Ball =
   | { kind: 'dead'; t: number };
 
 export type MatchOptions = { quarterSec?: number; seed?: number; coverage?: [Coverage, Coverage] };
+
+export type Stats = { pts: number; reb: number; ast: number; fgm: number; fga: number; tpm: number; tpa: number; stl: number; tov: number; ftm: number; fta: number; pf: number };
+/** Everything the game keeps about one player, on the floor or on the bench. */
+export type PlayerState = {
+  stats: Stats;
+  /** 1 fresh .. 0 spent. Drains on the floor (more when running hard), comes back on the bench. */
+  energy: number;
+  /** Seconds played. */
+  secs: number;
+  /** Six fouls: out of the game. */
+  fouledOut: boolean;
+};
+/** Personal fouls that put a player out of the game (NBA: 6). */
+export const FOUL_OUT = 6;
 
 /** A pick-and-roll in progress. */
 type Pnr = {
@@ -322,6 +337,14 @@ export class Match {
   /** Who each defender (by slot) guards (offence slot); switches swap entries. */
   private marks = [0, 1, 2, 3, 4];
   private pnr: Pnr | null = null;
+  /** Every player's stats, energy and minutes (starters and bench). */
+  private readonly book = new Map<PlayerDef, PlayerState>();
+  /** Substitutions waiting for the next dead ball. */
+  readonly pendingSubs: { team: 0 | 1; out: PlayerDef; in: PlayerDef }[] = [];
+  /** Players the manager put in: the computer coach does not take them out to rest a starter. */
+  private readonly managerIn = new Set<PlayerDef>();
+  /** Each team's substitutions made by the computer coach (the manager can turn it off). */
+  autoSubs: [boolean, boolean] = [true, true];
   /** Team fouls this quarter (index: the fouling team). */
   readonly teamFouls: [number, number] = [0, 0];
   /** Free throws being taken. */
@@ -373,7 +396,7 @@ export class Match {
           stunT: 0,
           stance: false,
           urgency: 1,
-          stats: { pts: 0, reb: 0, ast: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, stl: 0, tov: 0, ftm: 0, fta: 0, pf: 0 },
+          stats: this.state(def).stats,
           contest: null,
           boxOut: false,
           reach: null,
@@ -384,6 +407,32 @@ export class Match {
       });
     }
     this.setupTip();
+  }
+
+  /** A player's book entry (created on first use). */
+  state(def: PlayerDef): PlayerState {
+    let s = this.book.get(def);
+    if (!s) {
+      s = { stats: { pts: 0, reb: 0, ast: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, stl: 0, tov: 0, ftm: 0, fta: 0, pf: 0 }, energy: 1, secs: 0, fouledOut: false };
+      this.book.set(def, s);
+    }
+    return s;
+  }
+  /** Whole roster of a team, starters first. */
+  roster(team: 0 | 1): PlayerDef[] {
+    return [...this.teams[team].starters, ...this.teams[team].bench];
+  }
+  /** Is this player on the floor? */
+  onCourt(def: PlayerDef): boolean {
+    return this.players.some((p) => p.def === def);
+  }
+  /** The manager's substitution: goes in at the next dead ball. */
+  queueSub(team: 0 | 1, out: PlayerDef, inn: PlayerDef): boolean {
+    if (!this.onCourt(out) || this.onCourt(inn) || this.state(inn).fouledOut) return false;
+    const i = this.pendingSubs.findIndex((s) => s.team === team && (s.out === out || s.in === inn));
+    if (i >= 0) this.pendingSubs.splice(i, 1);
+    this.pendingSubs.push({ team, out, in: inn });
+    return true;
   }
 
   // ---- public read helpers -----------------------------------------------------------
@@ -453,6 +502,7 @@ export class Match {
     }
 
     for (const p of this.players) p.boxOut = false;
+    this.stepEnergy(dt);
     const live = this.phase === 'advance' || this.phase === 'half' || this.phase === 'shot' || this.phase === 'loose';
     if (live) {
       this.clock -= dt;
@@ -471,9 +521,12 @@ export class Match {
         this.stepShotPositions();
         break;
       case 'foul':
+        if (this.phaseT < 1.0) this.runSubs();
         this.stepFoulPause();
         break;
       case 'ft':
+        // Before the first free throw goes up (never the shooter).
+        if (this.ft && this.ft.left === this.ft.total && this.phaseT < 1.0) this.runSubs(this.ft.shooter);
         this.stepFreeThrows();
         break;
       case 'loose':
@@ -481,10 +534,16 @@ export class Match {
         break;
       case 'made':
       case 'dead':
+        if (this.phaseT < 1.2) this.runSubs();
         if (this.phaseT > 1.6) this.restartAfterDead();
         else this.setBackToDefense();
         break;
       case 'break':
+        if (this.phaseT < 0.1) {
+          // Between quarters everyone gets a breather (a long one at half-time).
+          for (const s of this.book.values()) s.energy = Math.min(1, s.energy + (this.quarter === 2 ? 0.35 : 0.12));
+          this.runSubs();
+        }
         if (this.phaseT > 4) {
           this.quarter++;
           this.clock = this.quarterSec;
@@ -725,6 +784,88 @@ export class Match {
     this.log(`${this.teams[team].abbr} 수비 전술 변경: 픽앤롤 ${COVERAGE_LABEL[c]}`, team);
   }
 
+  // ---- substitutions -----------------------------------------------------------------
+  /** Energy and minutes: the floor drains (more for those running hard), the bench recovers. */
+  private stepEnergy(dt: number) {
+    const live = this.phase === 'advance' || this.phase === 'half' || this.phase === 'shot' || this.phase === 'loose';
+    if (!live) return;
+    for (const team of [0, 1] as const) {
+      for (const def of this.roster(team)) {
+        const s = this.state(def);
+        const p = this.players.find((q) => q.def === def);
+        if (p) {
+          const effort = Math.min(1, Math.hypot(p.vx, p.vz) / 6);
+          s.energy = Math.max(0, s.energy - dt * (0.0009 + 0.0018 * effort));
+          s.secs += dt;
+        } else s.energy = Math.min(1, s.energy + dt * 0.0022);
+      }
+    }
+  }
+
+  /**
+   * Make the substitutions at a dead ball: the manager's queued ones, a player who has
+   * fouled out, and (with auto subs on) the computer coach's: rest the tired, sit players
+   * in foul trouble, bring rested starters back.
+   */
+  private runSubs(keep?: number) {
+    for (const team of [0, 1] as const) {
+      // The manager's calls first.
+      for (const sub of this.pendingSubs.filter((s) => s.team === team)) {
+        const p = this.players.find((q) => q.def === sub.out);
+        if (p && p.id !== keep && !this.onCourt(sub.in) && !this.state(sub.in).fouledOut) {
+          this.swapIn(p, sub.in);
+          this.managerIn.add(sub.in);
+        }
+      }
+      for (let i = this.pendingSubs.length - 1; i >= 0; i--) if (this.pendingSubs[i].team === team) this.pendingSubs.splice(i, 1);
+      for (const p of this.players.filter((q) => q.team === team && q.id !== keep)) {
+        const s = this.state(p.def);
+        const forced = s.fouledOut;
+        if (!forced && !this.autoSubs[team]) continue;
+        const trouble = s.stats.pf >= Math.min(FOUL_OUT - 1, this.quarter + 1) && !(this.quarter >= 4 && this.clock < 300);
+        const tired = s.energy < 0.55;
+        const isStarter = this.teams[team].starters.includes(p.def);
+        // A starter rested enough to come back for the bench player in his spot.
+        const starterBack = !isStarter && !this.managerIn.has(p.def) ? this.teams[team].starters.find((d) => !this.onCourt(d) && !this.state(d).fouledOut && this.state(d).energy > 0.85 && d.pos === p.def.pos) : undefined;
+        if (!forced && !tired && !trouble && !starterBack) continue;
+        const inn = starterBack ?? this.bestOffBench(team, p.def, forced);
+        if (inn) this.swapIn(p, inn);
+      }
+    }
+  }
+
+  /** Who comes off the bench for `out`: same position first, then the freshest good player. */
+  private bestOffBench(team: 0 | 1, out: PlayerDef, mustGo: boolean): PlayerDef | undefined {
+    const order: Record<string, number> = { PG: 0, SG: 1, SF: 2, PF: 3, C: 4 };
+    let best: PlayerDef | undefined;
+    let bestS = -1;
+    for (const d of this.roster(team)) {
+      const s = this.state(d);
+      if (this.onCourt(d) || s.fouledOut || (s.energy < 0.7 && !mustGo)) continue;
+      const r = d.r;
+      const quality = (r.three + r.mid + r.inside + r.pass + r.reb + r.speed + r.def) / 700;
+      const fit = 1 - Math.abs(order[d.pos] - order[out.pos]) * 0.3;
+      const sc = fit + quality * 0.6 + s.energy * 0.4;
+      if (sc > bestS) [best, bestS] = [d, sc];
+    }
+    return best;
+  }
+
+  private swapIn(p: SimPlayer, inn: PlayerDef) {
+    const out = p.def;
+    this.managerIn.delete(out);
+    p.def = inn;
+    p.stats = this.state(inn).stats;
+    p.action = 'none';
+    p.move = null;
+    p.stance = false;
+    p.triple = false;
+    p.contest = null;
+    p.stunT = 0;
+    if (this.pnr && (this.pnr.handler === p.id || this.pnr.screener === p.id)) this.endPnr();
+    this.log(`교체: ${out.name} → ${inn.name}`, p.team);
+  }
+
   // ---- fouls and free throws ---------------------------------------------------------
   /**
    * A defensive foul by `by` on `on`. Shooting fouls are followed by free throws by the
@@ -733,6 +874,10 @@ export class Match {
   private callFoul(by: SimPlayer, on: SimPlayer, shooting: boolean) {
     by.stats.pf++;
     this.teamFouls[by.team]++;
+    if (by.stats.pf >= FOUL_OUT) {
+      this.state(by.def).fouledOut = true;
+      this.log(`${by.def.name} ${FOUL_OUT}반칙 퇴장`, by.team);
+    }
     const tf = this.teamFouls[by.team];
     this.log(`파울! ${by.def.name} (${shooting ? '슈팅 파울' : '개인 파울'}, 팀파울 ${tf}${tf >= BONUS_AT ? ' · 보너스' : ''})`, by.team);
     if (shooting) return;
@@ -984,7 +1129,8 @@ export class Match {
 
   /** Flat-out running speed (m/s). */
   private topSpeed(p: SimPlayer): number {
-    return 3.2 + (p.def.r.speed / 100) * 3.8;
+    // Tired legs lose a step.
+    return (3.2 + (p.def.r.speed / 100) * 3.8) * (0.85 + 0.15 * this.state(p.def).energy);
   }
 
   private openness(p: SimPlayer): number {
@@ -1006,6 +1152,8 @@ export class Match {
     const open = this.openness(p);
     const contest = (open - 1.8) * (dist < 2.2 ? 0.12 : 0.05);
     base += Math.max(dist < 2.2 ? -0.2 : -0.12, Math.min(0.06, contest));
+    // Tired legs, short shots.
+    base *= 0.88 + 0.12 * this.state(p.def).energy;
     return { chance: Math.max(0.05, Math.min(0.85, base)), three };
   }
 

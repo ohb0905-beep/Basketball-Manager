@@ -9,7 +9,8 @@ import { applyNetSway } from '../scene/netSway';
 import { createPost } from '../scene/post';
 import { Avatar, loadAvatarAssets } from './avatars';
 import { createDemo } from './demo';
-import { BONUS_AT, COVERAGE_LABEL, Match, type BallBody, type Coverage, type SimPlayer } from './engine';
+import { BONUS_AT, COVERAGE_LABEL, FOUL_OUT, Match, type BallBody, type Coverage, type SimPlayer } from './engine';
+import type { PlayerDef } from './roster';
 import { AWAY, HOME } from './roster';
 
 const PLAYER_ENV = Number(new URLSearchParams(location.search).get('env') ?? 0.6);
@@ -45,6 +46,24 @@ css.textContent = `
   #box th:first-child, #box td:first-child { text-align: left; }
   #box th { color: #8fa3c0; font-weight: 600; }
   #box .team td { padding-top: 8px; font-weight: 700; }
+  #subs { left: 50%; top: 70px; transform: translateX(-50%); padding: 10px 12px; display: none; pointer-events: auto; font-size: 12px; z-index: 20; }
+  #subs h4 { margin: 0 0 6px; font-size: 13px; color: #ffc72c; }
+  #subs .teams { display: flex; gap: 18px; }
+  #subs .col { width: 270px; }
+  #subs .tname { font-weight: 700; margin: 4px 0; display: flex; justify-content: space-between; align-items: center; }
+  #subs .lbl { color: #8fa3c0; margin: 6px 0 2px; }
+  #subs .pl { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 4px; cursor: pointer; border: 1px solid transparent; }
+  #subs .pl:hover { background: rgba(255,255,255,.06); }
+  #subs .pl.sel { border-color: #ffc72c; background: rgba(255,199,44,.12); }
+  #subs .pl.out { opacity: .4; cursor: default; }
+  #subs .pl .nm { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #subs .bar { width: 54px; height: 6px; background: rgba(255,255,255,.1); border-radius: 3px; overflow: hidden; }
+  #subs .bar i { display: block; height: 100%; }
+  #subs .pf { width: 44px; text-align: right; color: #8fa3c0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #subs .pf.warn { color: #ff6b6b; font-weight: 700; }
+  #subs .pend { color: #ffc72c; margin-top: 8px; min-height: 16px; }
+  #subs button { background: rgba(255,255,255,.07); color: #e8edf5; border: 1px solid rgba(255,255,255,.1); border-radius: 4px; padding: 3px 7px; font: 600 11px system-ui, 'Malgun Gothic'; cursor: pointer; }
+  #subs button.on { background: #ffc72c; color: #111; border-color: #ffc72c; }
   #tac { right: 14px; bottom: 64px; padding: 10px 12px; display: none; pointer-events: auto; font-size: 12px; }
   #tac h4 { margin: 0 0 8px; font-size: 13px; color: #ffc72c; }
   #tac .row { display: flex; align-items: center; gap: 4px; margin: 6px 0; }
@@ -55,7 +74,7 @@ css.textContent = `
   #tac .tf.bonus { color: #ff6b6b; font-weight: 700; }
   #tac .hint { color: #8fa3c0; margin-top: 8px; line-height: 1.5; }
   #ctl { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 4px; padding: 5px; pointer-events: auto; }
-  #ctl button { background: transparent; color: #cfd8e6; border: 0; padding: 6px 11px; border-radius: 4px; font: 600 13px system-ui; cursor: pointer; }
+  #ctl button { white-space: nowrap; background: transparent; color: #cfd8e6; border: 0; padding: 6px 11px; border-radius: 4px; font: 600 13px system-ui; cursor: pointer; }
   #ctl button.on { background: #ffc72c; color: #111; }
   #ctl .sep { width: 1px; background: rgba(255,255,255,.12); margin: 4px 4px; }
   .tag { position: fixed; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; pointer-events: none; text-shadow: 0 1px 2px #000; }
@@ -74,6 +93,11 @@ hud.innerHTML = `
   </div>
   <div id="feed" class="hud panel"></div>
   <div id="box" class="hud panel"></div>
+  <div id="subs" class="hud panel">
+    <h4>교체 — 코트의 선수를 누르고 벤치의 선수를 누르면 다음 데드볼에 교체</h4>
+    <div class="teams"><div class="col" id="subs0"></div><div class="col" id="subs1"></div></div>
+    <div class="pend" id="subsPend"></div>
+  </div>
   <div id="tac" class="hud panel">
     <h4>수비 전술 — 픽앤롤 대응</h4>
     ${[HOME, AWAY]
@@ -89,7 +113,7 @@ hud.innerHTML = `
   <div id="ctl" class="hud panel">
     <button id="pause">❚❚</button><div class="sep"></div>
     <button data-speed="1" class="on">1x</button><button data-speed="2">2x</button><button data-speed="4">4x</button><button data-speed="8">8x</button>
-    <div class="sep"></div><button id="cam">카메라: 중계</button><button id="boxBtn">기록 (B)</button><button id="tacBtn">수비 전술 (T)</button><button id="demoBtn">기술 시연 (M)</button>
+    <div class="sep"></div><button id="cam">카메라: 중계</button><button id="boxBtn">기록 (B)</button><button id="tacBtn">수비 전술 (T)</button><button id="subsBtn">교체 (S)</button><button id="demoBtn">기술 시연 (M)</button>
   </div>
   <div id="loading" class="hud">Chase Center 불러오는 중…</div>`;
 document.body.appendChild(hud);
@@ -161,7 +185,7 @@ scene.add(ballMesh);
 // --- Match + avatars --------------------------------------------------------------------
 const match = new Match(HOME, AWAY, ballBody, { seed: Math.floor(Math.random() * 1e9) });
 const teams = [HOME, AWAY] as const;
-const avatars = match.players.map((p) => {
+const makeAvatar = (p: SimPlayer) => {
   const t = teams[p.team];
   // Vertical jump from the speed rating: ~0.9 m for an average athlete, ~1.05 m for the quickest.
   const jumpM = 0.7 + (0.35 * p.def.r.speed) / 100;
@@ -177,7 +201,23 @@ const avatars = match.players.map((p) => {
   });
   scene.add(a.root);
   return a;
-});
+};
+const avatars = match.players.map(makeAvatar);
+/** Which player each court spot's avatar was built for (a substitution rebuilds it). */
+const avatarDef = match.players.map((p) => p.def);
+const tagHtml = (p: SimPlayer) => {
+  const t = teams[p.team];
+  return `<div class="n" style="background:${t.color};border-color:${t.trim};color:${t.trim}">${p.def.num}</div><div class="nm">${p.def.name.split(' ').pop()}</div>`;
+};
+/** After a substitution: the new player's body (height, skin) and name tag in that spot. */
+const syncSubs = () =>
+  match.players.forEach((p, i) => {
+    if (avatarDef[i] === p.def) return;
+    scene.remove(avatars[i].root);
+    avatars[i] = makeAvatar(p);
+    avatarDef[i] = p.def;
+    tags[i].innerHTML = tagHtml(p);
+  });
 
 // Contact shadows: a soft dark disc under each player and the ball.
 const shadowTex = (() => {
@@ -221,7 +261,7 @@ const tags = match.players.map((p) => {
   const t = teams[p.team];
   const el = document.createElement('div');
   el.className = 'tag';
-  el.innerHTML = `<div class="n" style="background:${t.color};border-color:${t.trim};color:${p.team === 0 ? t.trim : t.trim}">${p.def.num}</div><div class="nm">${p.def.name.split(' ').pop()}</div>`;
+  el.innerHTML = tagHtml(p);
   document.body.appendChild(el);
   return el;
 });
@@ -267,6 +307,59 @@ document.querySelectorAll<HTMLButtonElement>('#tac [data-cov]').forEach((b) =>
 );
 showCoverage();
 $('tacBtn').addEventListener('click', toggleTac);
+
+// Substitutions panel: pick a player on the floor, then one on the bench.
+let subPick: { team: 0 | 1; def: PlayerDef } | null = null;
+const toggleSubs = () => {
+  const open = $('subs').style.display !== 'block';
+  $('subs').style.display = open ? 'block' : 'none';
+  $('subsBtn').classList.toggle('on', open);
+  subPick = null;
+  renderSubs();
+};
+function renderSubs() {
+  if ($('subs').style.display !== 'block') return;
+  for (const team of [0, 1] as const) {
+    const line = (d: PlayerDef) => {
+      const s = match.state(d);
+      const e = Math.round(s.energy * 100);
+      const col = e > 70 ? '#4caf50' : e > 50 ? '#ffc72c' : '#ff6b6b';
+      const sel = subPick?.def === d ? ' sel' : '';
+      const queued = match.pendingSubs.some((q) => q.out === d || q.in === d) ? ' ⇄' : '';
+      return `<div class="pl${sel}${s.fouledOut ? ' out' : ''}" data-team="${team}" data-name="${d.name}"><span class="nm">${d.num} ${d.name} <small style="color:#8fa3c0">${d.pos}</small>${queued}</span><span class="bar"><i style="width:${e}%;background:${col}"></i></span><span class="pf${s.stats.pf >= FOUL_OUT - 2 ? ' warn' : ''}">${s.fouledOut ? '퇴장' : `${s.stats.pf}반칙`}</span></div>`;
+    };
+    const roster = match.roster(team);
+    $(`subs${team}`).innerHTML =
+      `<div class="tname"><span>${teams[team].abbr}</span><button data-auto="${team}" class="${match.autoSubs[team] ? 'on' : ''}">자동 교체 ${match.autoSubs[team] ? 'ON' : 'OFF'}</button></div>` +
+      `<div class="lbl">코트</div>${roster.filter((d) => match.onCourt(d)).map(line).join('')}` +
+      `<div class="lbl">벤치</div>${roster.filter((d) => !match.onCourt(d)).map(line).join('')}`;
+  }
+  $('subsPend').textContent = match.pendingSubs.length ? `대기 중: ${match.pendingSubs.map((s) => `${s.out.name} → ${s.in.name}`).join(', ')}` : '';
+}
+$('subs').addEventListener('click', (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-name],[data-auto]');
+  if (!el) return;
+  if (el.dataset.auto !== undefined) {
+    const t = Number(el.dataset.auto) as 0 | 1;
+    match.autoSubs[t] = !match.autoSubs[t];
+    renderSubs();
+    return;
+  }
+  const team = Number(el.dataset.team) as 0 | 1;
+  const def = match.roster(team).find((d) => d.name === el.dataset.name)!;
+  if (match.state(def).fouledOut) return;
+  if (!subPick || subPick.team !== team) subPick = { team, def };
+  else if (subPick.def === def) subPick = null;
+  else {
+    // One on the floor and one on the bench, in either order.
+    const a = subPick.def;
+    const [out, inn] = match.onCourt(a) ? [a, def] : [def, a];
+    if (match.onCourt(out) && !match.onCourt(inn)) match.queueSub(team, out, inn);
+    subPick = null;
+  }
+  renderSubs();
+});
+$('subsBtn').addEventListener('click', toggleSubs);
 $('pause').addEventListener('click', togglePause);
 $('cam').addEventListener('click', cycleCam);
 $('boxBtn').addEventListener('click', toggleBox);
@@ -283,11 +376,13 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyC') cycleCam();
   else if (e.code === 'KeyB') toggleBox();
   else if (e.code === 'KeyT') toggleTac();
+  else if (e.code === 'KeyS') toggleSubs();
   else if (e.code === 'KeyM') toggleDemo();
   else if (e.key >= '1' && e.key <= '4') (document.querySelectorAll<HTMLButtonElement>('#ctl [data-speed]')[Number(e.key) - 1])?.click();
 });
 
 // --- HUD updates ----------------------------------------------------------------------------
+let subsTick = 0;
 let shownEvents = -1;
 function updateHud() {
   $('s0').textContent = String(match.score[0]);
@@ -295,6 +390,8 @@ function updateHud() {
   $('q').textContent = match.phase === 'final' ? '종료' : `${match.quarter}Q`;
   $('clock').textContent = match.clockText();
   $('sc').textContent = String(Math.max(0, Math.ceil(match.shotClock)));
+  subsTick += 1;
+  if (subsTick % 15 === 0) renderSubs();
   for (const t of [0, 1] as const) {
     const el = $(`tf${t}`);
     el.textContent = `팀파울 ${match.teamFouls[t]}`;
@@ -307,10 +404,14 @@ function updateHud() {
       .slice(-6)
       .map((e) => `<div class="row"><span class="tm">${e.quarter}Q ${e.clock}</span><span class="dot" style="background:${e.team === undefined ? '#8fa3c0' : e.team === 0 ? HOME.trim : AWAY.trim}"></span><span>${e.text}</span></div>`)
       .join('');
-    const row = (p: SimPlayer) =>
-      `<tr><td>${p.def.num} ${p.def.name}</td><td>${p.stats.pts}</td><td>${p.stats.reb}</td><td>${p.stats.ast}</td><td>${p.stats.fgm}-${p.stats.fga}</td><td>${p.stats.tpm}-${p.stats.tpa}</td><td>${p.stats.ftm}-${p.stats.fta}</td><td>${p.stats.stl}</td><td>${p.stats.pf}</td></tr>`;
-    $('box').innerHTML = `<table><tr><th>선수</th><th>득점</th><th>리바</th><th>어시</th><th>야투</th><th>3점</th><th>자유투</th><th>스틸</th><th>파울</th></tr>${[0, 1]
-      .map((t) => `<tr class="team"><td colspan="9">${teams[t].name} · 팀파울 ${match.teamFouls[t]}</td></tr>` + match.players.filter((p) => p.team === t).map(row).join(''))
+    const row = (d: PlayerDef) => {
+      const s = match.state(d);
+      const st = s.stats;
+      const on = match.onCourt(d) ? '●' : '';
+      return `<tr${s.fouledOut ? ' style="opacity:.45"' : ''}><td>${on} ${d.num} ${d.name}</td><td>${Math.floor(s.secs / 60)}</td><td>${st.pts}</td><td>${st.reb}</td><td>${st.ast}</td><td>${st.fgm}-${st.fga}</td><td>${st.tpm}-${st.tpa}</td><td>${st.ftm}-${st.fta}</td><td>${st.stl}</td><td>${st.pf}</td></tr>`;
+    };
+    $('box').innerHTML = `<table><tr><th>선수</th><th>출전</th><th>득점</th><th>리바</th><th>어시</th><th>야투</th><th>3점</th><th>자유투</th><th>스틸</th><th>파울</th></tr>${([0, 1] as const)
+      .map((t) => `<tr class="team"><td colspan="10">${teams[t].name} · 팀파울 ${match.teamFouls[t]}</td></tr>` + match.roster(t).map(row).join(''))
       .join('')}</table>`;
   }
 }
@@ -384,6 +485,7 @@ function frame(dt: number) {
   if (inDemo) demo.frame(dt);
   else stepper.advance(simDt, () => match.step(STEP_SEC));
 
+  if (!inDemo) syncSubs();
   if (!inDemo) match.players.forEach((p, i) => {
     const holding = match.holder === p;
     avatars[i].update(p, simDt, holding);

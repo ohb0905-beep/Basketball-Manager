@@ -3,6 +3,10 @@ import { CONTEST_JUMP_SEC, CONTEST_SEC, MOVE_TIMING, Match, type Coverage, attac
 import { AWAY, HOME } from '../src/match/roster';
 import { MOVE_CLIPS, dribbleFor, endHand } from '../src/match/moves/clips';
 
+/** Stats of everybody who played (starters and bench), optionally for one team. */
+const allStats = (m: Match, team?: 0 | 1) =>
+  ([0, 1] as const).filter((t) => team === undefined || t === team).flatMap((t) => m.roster(t).map((d) => m.state(d).stats));
+
 /** Ballistic ball with a floor bounce; no rim, so aimed misses always miss. */
 function simpleBall(): BallBody {
   let p: V3 = { x: 0, y: 1, z: 0 };
@@ -71,8 +75,8 @@ test('a full game runs, both teams score and the clock reaches the end', () => {
   for (const p of m.players) {
     expect(Number.isFinite(p.x) && Number.isFinite(p.z)).toBe(true);
   }
-  const fga = m.players.reduce((s, p) => s + p.stats.fga, 0);
-  const reb = m.players.reduce((s, p) => s + p.stats.reb, 0);
+  const fga = allStats(m).reduce((s, x) => s + x.fga, 0);
+  const reb = allStats(m).reduce((s, x) => s + x.reb, 0);
   expect(fga).toBeGreaterThan(30);
   expect(reb).toBeGreaterThan(5);
 });
@@ -118,7 +122,7 @@ test('shots get contested: a jump that peaks at the release, or a closeout with 
       }
     }
   }
-  const fga = m.players.reduce((s, p) => s + p.stats.fga, 0);
+  const fga = allStats(m).reduce((s, x) => s + x.fga, 0);
   expect(contests).toBeGreaterThan(fga * 0.3);
   expect(jumps).toBeGreaterThan(0);
   expect(peaksAtRelease).toBe(jumps);
@@ -207,7 +211,7 @@ test('fouls give free throws: shooting fouls, the bonus, and the last miss is a 
     expect(m.teamFouls[0] + m.teamFouls[1]).toBeLessThan(40);
     prevPhase = m.phase;
   }
-  const sum = (k: 'pf' | 'fta' | 'ftm') => m.players.reduce((s, p) => s + p.stats[k], 0);
+  const sum = (k: 'pf' | 'fta' | 'ftm') => allStats(m).reduce((s, x) => s + x[k], 0);
   expect(sawFt && sawFoulPause).toBe(true);
   expect(sum('pf')).toBeGreaterThan(15);
   expect(sum('fta')).toBeGreaterThan(15);
@@ -217,8 +221,7 @@ test('fouls give free throws: shooting fouls, the bonus, and the last miss is a 
   expect(missedLastThenLoose).toBe(true);
   // Points add up: field goals and free throws.
   for (const t of [0, 1] as const) {
-    const ps = m.players.filter((p) => p.team === t);
-    expect(ps.reduce((s, p) => s + p.stats.pts, 0)).toBe(m.score[t]);
+    expect(allStats(m, t).reduce((s, x) => s + x.pts, 0)).toBe(m.score[t]);
   }
 });
 
@@ -230,9 +233,9 @@ test('shot selection looks like a modern NBA game (threes, rim, mid-range, scori
   for (const seed of [3, 7]) {
     const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed });
     for (let i = 0; i < 120 * 60 * 70 && m.phase !== 'final'; i++) m.step(1 / 120);
-    for (const p of m.players) {
-      fga += p.stats.fga;
-      tpa += p.stats.tpa;
+    for (const x of allStats(m)) {
+      fga += x.fga;
+      tpa += x.tpa;
     }
     pts += m.score[0] + m.score[1];
     teams += 2;
@@ -268,4 +271,76 @@ test('triple threat: a half-court catch is held squared up (no dribbling about) 
   // Holding still apart from the moment the catch settles.
   expect(movingInTriple / tripleTicks).toBeLessThan(0.1);
   expect(jabs).toBeGreaterThan(3);
+});
+
+describe('substitutions', () => {
+  test('minutes add up to five on the floor, starters play most, the bench gets real minutes', () => {
+    const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed: 3 });
+    for (let i = 0; i < 120 * 60 * 70 && m.phase !== 'final'; i++) {
+      m.step(1 / 120);
+      for (const t of [0, 1] as const) expect(new Set(m.players.filter((p) => p.team === t).map((p) => p.def)).size).toBe(5);
+    }
+    for (const t of [0, 1] as const) {
+      const mins = m.roster(t).map((d) => m.state(d).secs / 60);
+      const total = mins.reduce((a, b) => a + b, 0);
+      expect(total).toBeGreaterThan(5 * 48 * 0.97);
+      expect(total).toBeLessThan(5 * 48 * 1.15); // overtime allowed
+      const starters = mins.slice(0, 5);
+      const bench = mins.slice(5);
+      expect(Math.min(...starters)).toBeGreaterThan(18);
+      expect(Math.max(...starters)).toBeLessThan(46);
+      expect(bench.filter((x) => x > 5).length).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  test('with auto subs on, the computer coach does not undo the manager (a rested starter stays out)', () => {
+    const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed: 5 });
+    for (let i = 0; i < 120 * 10; i++) m.step(1 / 120);
+    m.queueSub(0, HOME.starters[0], HOME.bench[0]);
+    let inAt = -1;
+    for (let i = 0; i < 120 * 120; i++) {
+      m.step(1 / 120);
+      if (inAt < 0 && m.onCourt(HOME.bench[0])) inAt = i;
+      if (inAt >= 0 && i - inAt > 120 * 20) break;
+    }
+    expect(inAt).toBeGreaterThan(-1);
+    expect(m.onCourt(HOME.bench[0])).toBe(true);
+    expect(m.onCourt(HOME.starters[0])).toBe(false);
+  });
+
+  test("the manager's substitution goes in at the next dead ball, and nobody else's with auto subs off", () => {
+    const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed: 5 });
+    m.autoSubs = [false, false];
+    for (let i = 0; i < 120 * 20; i++) m.step(1 / 120);
+    const out = HOME.starters[0];
+    const inn = HOME.bench[0];
+    expect(m.queueSub(0, out, inn)).toBe(true);
+    let done = false;
+    for (let i = 0; i < 120 * 120 && !done; i++) {
+      m.step(1 / 120);
+      done = m.onCourt(inn);
+      // Only at a dead ball.
+      if (done) expect(['made', 'dead', 'foul', 'ft', 'break']).toContain(m.phase);
+    }
+    expect(done).toBe(true);
+    expect(m.onCourt(out)).toBe(false);
+    for (let i = 0; i < 120 * 60 * 6; i++) m.step(1 / 120);
+    // Auto subs off: still the same five (no tired-player swaps).
+    expect(m.onCourt(inn)).toBe(true);
+    expect(HOME.starters.slice(1).every((d) => m.onCourt(d))).toBe(true);
+  });
+
+  test('a player who fouls out leaves at the next dead ball and never comes back', () => {
+    const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed: 9 });
+    for (let i = 0; i < 120 * 30; i++) m.step(1 / 120);
+    const gone = AWAY.starters[4];
+    m.state(gone).fouledOut = true;
+    let left = false;
+    for (let i = 0; i < 120 * 60 * 20 && m.phase !== 'final'; i++) {
+      m.step(1 / 120);
+      if (!m.onCourt(gone)) left = true;
+      else if (left) throw new Error('back on the floor after fouling out');
+    }
+    expect(left).toBe(true);
+  });
 });
