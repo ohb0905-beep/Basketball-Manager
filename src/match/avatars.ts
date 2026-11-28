@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { HOOP } from '../court/spec';
-import { attackHoop, MOVE_TIMING, type SimPlayer } from './engine';
+import { attackHoop, CONTEST_JUMP_SEC, MOVE_TIMING, type SimPlayer } from './engine';
 import { BALL_R, makeDribble, sampleDribble } from './dribble';
 import { HandAnchor } from './moves/ballAnchor';
 import { LOCO_LOOPS, MOVE_CLIPS, type LocoLoop, type MoveName } from './moves/clips';
@@ -264,7 +264,7 @@ export class Avatar {
       }
       a.time = Math.min(p.actionT, a.getClip().duration - 1e-3);
       target.set(p.move!, 1);
-    } else if (p.action === 'jump') target.set('Jump_Start', 1);
+    } else if (p.action === 'jump' || this.contestAir(p) > 0) target.set('Jump_Start', 1);
     else this.locomotion(p, speed, target);
 
     const jump = this.actions.get('Jump_Start');
@@ -282,7 +282,7 @@ export class Avatar {
 
     // Jump: lift the whole body a little while airborne.
     const air = p.action === 'jump' ? Math.max(0, Math.sin(Math.min(1, p.actionT / 0.75) * Math.PI)) : 0;
-    this.root.position.y = air * 0.45;
+    this.root.position.y = air * 0.45 + this.contestAir(p) * 0.5 * this.scale;
     if (moving && p.move === 'dunk') {
       // Extra lift over the clip's own jump, peaking from the slam through the hang.
       const t = p.actionT;
@@ -296,6 +296,7 @@ export class Avatar {
     this.mixer.update(dt);
     this.root.updateMatrixWorld(true);
     if (moving && p.move === 'dunk') this.rimGrab(p);
+    this.contestArm(p, dt);
 
     // Dribbling: the hand rides the ball (IK on top of the clip).
     const dribbling = holding && !moving && p.action !== 'pass';
@@ -312,6 +313,46 @@ export class Avatar {
     const arm = fwd.clone().addScaledVector(new THREE.Vector3(0, 1, 0), -0.1).normalize();
     this.aimArm('r', arm, fwd, this.armW);
     this.aimArm('l', arm, fwd, this.armW);
+  }
+
+  /** 0..1..0 over a contest's jump (0 on the floor). */
+  private contestAir(p: SimPlayer): number {
+    const c = p.action === 'contest' ? p.contest : null;
+    if (!c || c.jumpAt === null) return 0;
+    const k = (p.actionT - c.jumpAt) / CONTEST_JUMP_SEC;
+    return k > 0 && k < 1 ? Math.sin(k * Math.PI) : 0;
+  }
+
+  /** Contest: the arm nearer the ball goes up at it, straight, palm to the shooter. */
+  private contestW = 0;
+  private contestArm(p: SimPlayer, dt: number) {
+    const c = p.action === 'contest' ? p.contest : null;
+    this.contestW += ((c ? 1 : 0) - this.contestW) * Math.min(1, dt * 10);
+    if (this.contestW < 0.01 || !c) return;
+    const aim = new THREE.Vector3(c.aim.x, c.aim.y, c.aim.z);
+    // The hand on the ball's side (the shooter's right hand is in front of our left).
+    const fwd = new THREE.Vector3(Math.sin(p.facing), 0, Math.cos(p.facing));
+    const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0));
+    const toBall = aim.clone().sub(this.root.position);
+    const k = toBall.dot(right) >= 0 ? 'r' : 'l';
+    const sh = this.bones[`upperarm_${k}`].getWorldPosition(new THREE.Vector3());
+    const reach =
+      sh.distanceTo(this.bones[`lowerarm_${k}`].getWorldPosition(new THREE.Vector3())) +
+      this.bones[`lowerarm_${k}`].getWorldPosition(new THREE.Vector3()).distanceTo(this.bones[`hand_${k}`].getWorldPosition(new THREE.Vector3()));
+    // Straight at the ball, but never below shoulder height (a contest goes up).
+    const dir = aim.clone().sub(sh);
+    dir.y = Math.max(dir.y, 0.6 * Math.hypot(dir.x, dir.z) + 0.2);
+    dir.normalize();
+    const wrist = sh.clone().addScaledVector(dir, reach * 0.97);
+    const palm = fwd.clone().addScaledVector(dir, -fwd.dot(dir)).normalize(); // facing the shooter
+    const pole = right.clone().multiplyScalar(k === 'r' ? 1 : -1).addScaledVector(new THREE.Vector3(0, 1, 0), -0.5);
+    const fingerBones = ['index', 'middle', 'ring', 'pinky', 'thumb'].flatMap((f) => ['01', '02', '03'].map((j) => `${f}_${j}_${k}`)).filter((n) => this.bones[n]);
+    const names = [`upperarm_${k}`, `lowerarm_${k}`, `hand_${k}`, ...fingerBones];
+    const before = names.map((n) => this.bones[n].quaternion.clone());
+    // Open hand, fingers spread up at the ball.
+    this.ik.reach(k, wrist, pole, dir, palm.lengthSq() > 1e-6 ? palm : fwd, 0.05);
+    if (this.contestW < 0.999) names.forEach((n, i) => this.bones[n].quaternion.slerpQuaternions(before[i], this.bones[n].quaternion.clone(), this.contestW));
+    this.root.updateMatrixWorld(true);
   }
 
   /**

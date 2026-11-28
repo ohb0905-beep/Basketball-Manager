@@ -111,7 +111,11 @@ export interface BallBody {
   step(dt: number): void;
 }
 
-export type Action = 'none' | 'move' | 'pass' | 'catch' | 'jump';
+export type Action = 'none' | 'move' | 'pass' | 'catch' | 'jump' | 'contest';
+
+/** How long a contest lasts and how long its jump is (s). */
+export const CONTEST_SEC = 1.2;
+export const CONTEST_JUMP_SEC = 0.6;
 
 export type SimPlayer = {
   id: number;
@@ -141,6 +145,12 @@ export type SimPlayer = {
   stance: boolean;
   urgency: number;
   stats: { pts: number; reb: number; ast: number; fgm: number; fga: number; tpm: number; tpa: number; stl: number; tov: number };
+  /**
+   * Contesting a shot (action 'contest'): `aim` is where the hand goes (the ball), `of` the
+   * shooter, `jumpAt` when the jump starts (actionT, s) so it peaks at the release, or null
+   * for a closeout with a hand up.
+   */
+  contest: { of: number; aim: V3; jumpAt: number | null } | null;
 };
 
 export type Phase = 'tipoff' | 'advance' | 'half' | 'shot' | 'loose' | 'made' | 'dead' | 'break' | 'final';
@@ -274,6 +284,7 @@ export class Match {
           stance: false,
           urgency: 1,
           stats: { pts: 0, reb: 0, ast: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, stl: 0, tov: 0 },
+          contest: null,
         });
       });
     }
@@ -655,6 +666,7 @@ export class Match {
     const ux = (hoop.x - h.x) / (dist || 1);
     const uz = (hoop.z - h.z) / (dist || 1);
     this.startMove(h, move, movePlan(move, h.x, h.z, hoop, h.def.heightM, { x: h.vx, z: h.vz }));
+    this.contestShot(h, timing.release);
     this.phase = 'shot';
     this.phaseT = 0;
     this.driving = false;
@@ -707,7 +719,7 @@ export class Match {
     const h = this.holder;
     const hoopDef = attackHoop(this.offense); // the basket the defense protects
     for (const p of this.players) {
-      if (p.team === this.offense) continue;
+      if (p.team === this.offense || p.action === 'contest') continue;
       const man = this.players[this.offense * 5 + p.slot];
       const onBall = man === h;
       const gap = onBall ? 1.1 : 1.5 + Math.min(2, Math.hypot(man.x - hoopDef.x, man.z - hoopDef.z) * 0.12);
@@ -800,6 +812,25 @@ export class Match {
       this.phase = 'dead';
       this.phaseT = 0;
     }
+  }
+
+  /**
+   * The nearest defender goes at the shooter: close enough, a jump timed to peak at the
+   * release with a hand at the ball; further off, a closeout with the hand up.
+   */
+  private contestShot(h: SimPlayer, release: number) {
+    let best: SimPlayer | null = null;
+    let bestD = 3;
+    for (const q of this.players) {
+      if (q.team === h.team || q.action !== 'none') continue;
+      const d = Math.hypot(q.x - h.x, q.z - h.z);
+      if (d < bestD) [best, bestD] = [q, d];
+    }
+    if (!best) return;
+    best.action = 'contest';
+    best.actionT = 0;
+    best.stance = false;
+    best.contest = { of: h.id, aim: { x: h.x, y: h.def.heightM * 1.3, z: h.z }, jumpAt: bestD < 2.2 ? Math.max(0, release - CONTEST_JUMP_SEC / 2) : null };
   }
 
   private tryRebound() {
@@ -989,6 +1020,24 @@ export class Match {
       if (p.action === 'pass' && p.actionT > 0.45) p.action = 'none';
       if (p.action === 'catch' && p.actionT > 0.3) p.action = 'none';
       if (p.action === 'jump' && p.actionT > 0.8) p.action = 'none';
+      if (p.action === 'contest' && p.contest) {
+        if (p.actionT > CONTEST_SEC) {
+          p.action = 'none';
+          p.contest = null;
+        } else {
+          // Hand at the ball while the shot is in the shooter's hands or just off them.
+          const s = this.players[p.contest.of];
+          const b = this.body.pos();
+          p.contest.aim = this.ball.kind === 'shot' ? { x: b.x, y: b.y, z: b.z } : { x: s.x, y: s.def.heightM * 1.3, z: s.z };
+          // Close out to just short of the shooter, on the line to them.
+          const dx = p.x - s.x;
+          const dz = p.z - s.z;
+          const d = Math.hypot(dx, dz) || 1;
+          p.tx = s.x + (dx / d) * 0.9;
+          p.tz = s.z + (dz / d) * 0.9;
+          p.urgency = 1;
+        }
+      }
       if (p.action === 'move') {
         // Carried along the move's own travel; the clip does the rest.
         const at = movePos(p.movePlan, p.move!, Math.min(p.actionT, MOVE_TIMING[p.move!].dur));
@@ -999,7 +1048,9 @@ export class Match {
         p.facing = turnTo(p.facing, Math.atan2(hoop.x - p.x, hoop.z - p.z), dt * 10);
         continue;
       }
-      const frozen = p.action === 'jump';
+      const c = p.action === 'contest' ? p.contest : null;
+      const inAir = !!c && c.jumpAt !== null && p.actionT >= c.jumpAt && p.actionT < c.jumpAt + CONTEST_JUMP_SEC;
+      const frozen = p.action === 'jump' || inAir;
 
       const maxV = this.topSpeed(p) * p.urgency * (p.stance ? 0.6 : 1);
       let dx = p.tx - p.x;

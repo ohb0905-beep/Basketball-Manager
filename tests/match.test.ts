@@ -1,5 +1,5 @@
 import { HOOP } from '../src/court/spec';
-import { Match, attackHoop, isThree, launchVelocity, type BallBody, type V3 } from '../src/match/engine';
+import { CONTEST_JUMP_SEC, CONTEST_SEC, MOVE_TIMING, Match, attackHoop, isThree, launchVelocity, type BallBody, type V3 } from '../src/match/engine';
 import { AWAY, HOME } from '../src/match/roster';
 import { MOVE_CLIPS, dribbleFor, endHand } from '../src/match/moves/clips';
 
@@ -91,4 +91,36 @@ test('left-hand dribble moves mirror the right-hand ones', () => {
   expect(l.keys[0].pose.handR![0]).toBeCloseTo(-r.keys[0].pose.handL![0]);
   expect(dribbleFor('crossover', -1)).toBe('crossoverL');
   expect(dribbleFor('crossover', 1)).toBe('crossover');
+});
+
+test('shots get contested: a jump that peaks at the release, or a closeout with a hand up', () => {
+  const m = new Match(HOME, AWAY, simpleBall(), { quarterSec: 720, seed: 5 });
+  const dt = 1 / 120;
+  let contests = 0;
+  let jumps = 0;
+  let peaksAtRelease = 0;
+  const was = new Map<number, string>();
+  for (let i = 0; i < 120 * 60 * 20 && m.phase !== 'final'; i++) {
+    m.step(dt);
+    for (const p of m.players) {
+      const before = was.get(p.id);
+      was.set(p.id, p.action);
+      if (p.action !== 'contest' || !p.contest || before === 'contest') continue;
+      contests++;
+      const shooter = m.players[p.contest.of];
+      expect(shooter.team).not.toBe(p.team);
+      if (p.contest.jumpAt !== null) {
+        jumps++;
+        const release = MOVE_TIMING[shooter.move ?? 'jumper'].release;
+        if (Math.abs(p.contest.jumpAt + CONTEST_JUMP_SEC / 2 - release) < 0.01 || p.contest.jumpAt === 0) peaksAtRelease++;
+      }
+    }
+  }
+  const fga = m.players.reduce((s, p) => s + p.stats.fga, 0);
+  expect(contests).toBeGreaterThan(fga * 0.3);
+  expect(jumps).toBeGreaterThan(0);
+  expect(peaksAtRelease).toBe(jumps);
+  // Nobody is left stuck contesting.
+  for (let i = 0; i < 120 * 2; i++) m.step(dt);
+  expect(m.players.filter((p) => p.action === 'contest' && p.actionT > CONTEST_SEC + 0.1)).toHaveLength(0);
 });

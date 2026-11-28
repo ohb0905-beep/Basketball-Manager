@@ -149,9 +149,19 @@ export class Rig {
    * then turn the hand: fingers along `fingers`, palm facing `palm`. The caller updates
    * matrices before (after the animation mixer) and blends if it wants less than all of it.
    */
-  reach(side: 'l' | 'r', target: THREE.Vector3, pole: THREE.Vector3, fingers: THREE.Vector3, palm: THREE.Vector3) {
+  reach(side: 'l' | 'r', target: THREE.Vector3, pole: THREE.Vector3, fingers: THREE.Vector3, palm: THREE.Vector3, curl?: number) {
     this.limb(`upperarm_${side}`, `lowerarm_${side}`, `hand_${side}`, target, pole);
     this.orient(`hand_${side}`, fingers.clone().normalize(), palm.clone().normalize());
+    if (curl !== undefined) {
+      // From the rest pose of the fingers, not on top of whatever curl the animation has.
+      for (const f of ['index', 'middle', 'ring', 'pinky', 'thumb'])
+        for (const j of ['01', '02', '03']) {
+          const b = this.bones[`${f}_${j}_${side}`];
+          if (b) b.quaternion.copy(this.rest[b.name].local);
+        }
+      this.bones[`hand_${side}`].updateMatrixWorld(true);
+      this.curl(side, curl);
+    }
   }
 
   solve(pose: Pose) {
