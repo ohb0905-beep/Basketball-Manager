@@ -810,7 +810,8 @@ export class Match {
       case 'held': {
         const p = this.players[b.holder];
         b.dribbleT += dt;
-        const a = p.action === 'move' ? this.anchor?.(p) : null;
+        // With a view, the ball is where the player's pose has it (a move, or the dribble).
+        const a = this.anchor?.(p) ?? null;
         if (a) {
           this.body.hold(a);
           break;

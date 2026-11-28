@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { SimPlayer } from './engine';
+import { BALL_R, makeDribble, sampleDribble } from './dribble';
 import { HandAnchor } from './moves/ballAnchor';
 import { MOVE_CLIPS, type MoveName } from './moves/clips';
 import { Rig, bakeClip, fillKeys, poseAt } from './moves/rig';
@@ -18,6 +19,8 @@ export type AvatarAssets = {
   moves: Map<MoveName, THREE.AnimationClip>;
   /** Height of the ball (model scale) at the dunk's slam frame, to lift short dunkers to the rim. */
   dunkBallY: number;
+  /** When each foot lands in the locomotion loops, as a fraction of the loop (for dribble rhythm). */
+  strikes: Partial<Record<Clip, { r: number; l: number }>>;
 };
 
 const JERSEY_BONES = new Set(['spine_01', 'spine_02', 'spine_03', 'clavicle_l', 'clavicle_r']);
@@ -41,7 +44,35 @@ export async function loadAvatarAssets(base = '/assets/players/'): Promise<Avata
   const slam = dunk.ball.find(([, h]) => h === 'free')![0];
   rig.solve(poseAt(fillKeys(dunk.keys), slam));
   const dunkBallY = anchor.at('both')!.y;
-  return { template, clips, moves, dunkBallY };
+  const strikes = footStrikes(rig.root, clips);
+  return { template, clips, moves, dunkBallY, strikes };
+}
+
+/** For each run/walk loop: the fraction of the loop where each foot is lowest (lands). */
+function footStrikes(body: THREE.Object3D, clips: Map<string, THREE.AnimationClip>): AvatarAssets['strikes'] {
+  const out: AvatarAssets['strikes'] = {};
+  const foot = { r: body.getObjectByName('foot_r')!, l: body.getObjectByName('foot_l')! };
+  const p = new THREE.Vector3();
+  for (const name of ['Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop'] as Clip[]) {
+    const clip = clips.get(name);
+    if (!clip) continue;
+    const mixer = new THREE.AnimationMixer(body);
+    mixer.clipAction(clip).play();
+    const low = { r: [9, 0], l: [9, 0] };
+    const n = 120;
+    for (let i = 0; i < n; i++) {
+      mixer.setTime((i / n) * clip.duration);
+      body.updateMatrixWorld(true);
+      for (const s of ['r', 'l'] as const) {
+        const y = foot[s].getWorldPosition(p).y;
+        if (y < low[s][0]) low[s] = [y, i / n];
+      }
+    }
+    mixer.stopAllAction();
+    mixer.uncacheRoot(body);
+    out[name] = { r: low.r[1], l: low.l[1] };
+  }
+  return out;
 }
 
 /** Per-vertex (jersey, shorts) weights from the skinning weights. */
@@ -121,6 +152,14 @@ export class Avatar {
   private readonly bones: Record<string, THREE.Bone> = {};
   private readonly scale: number;
   private armW = 0;
+  /** IK on this character's own skeleton (the dribbling arm). */
+  private readonly ik: Rig;
+  private readonly strikes: AvatarAssets['strikes'];
+  private dribW = 0;
+  private dribblePhase = 0;
+  private dribbling = false;
+  /** Where this frame's pose has the ball while dribbling (null when not). */
+  private dribbleBall: THREE.Vector3 | null = null;
 
   constructor(assets: AvatarAssets, kit: { jersey: string; shorts: string; trim: string }, skin: number, heightM: number) {
     const body = SkeletonUtils.clone(assets.template);
@@ -134,6 +173,8 @@ export class Avatar {
     });
     this.root.updateMatrixWorld(true);
     this.anchor = new HandAnchor(this.bones, this.scale, body);
+    this.ik = new Rig(body, false); // still in the rest pose here
+    this.strikes = assets.strikes;
     // Our model's arms are short for a basketball player: lift dunkers so the ball clears the rim.
     this.dunkLift = Math.max(0, 3.38 - assets.dunkBallY * this.scale);
     this.mixer = new THREE.AnimationMixer(body);
@@ -217,24 +258,103 @@ export class Avatar {
     this.mixer.update(dt);
     this.root.updateMatrixWorld(true);
 
-    // Procedural arms on top of the clip.
-    const want = moving ? 0 : p.action === 'pass' ? 1 : holding ? 0.75 : 0;
+    // Dribbling: the hand rides the ball (IK on top of the clip).
+    const dribbling = holding && !moving && p.action !== 'pass';
+    if (dribbling && !this.dribbling) this.dribblePhase = 0; // the ball is in the hand now
+    this.dribbling = dribbling;
+    this.dribW += ((dribbling ? 1 : 0) - this.dribW) * Math.min(1, dt * 15);
+    this.dribbleBall = dribbling ? this.dribble(p, dt, speed * this.scale) : null;
+
+    // Pass: both arms forward.
+    const want = p.action === 'pass' && !moving ? 1 : 0;
     this.armW += (want - this.armW) * Math.min(1, dt * 12);
     if (this.armW < 0.02) return;
     const fwd = new THREE.Vector3(Math.sin(p.facing), 0, Math.cos(p.facing));
-    const up = new THREE.Vector3(0, 1, 0);
-    const right = new THREE.Vector3().crossVectors(fwd, up); // character's right hand side
-    if (p.action === 'pass') {
-      const arm = fwd.clone().addScaledVector(up, -0.1).normalize();
-      this.aimArm('r', arm, fwd, this.armW);
-      this.aimArm('l', arm, fwd, this.armW);
-    } else {
-      // Dribbling hand (whichever has the ball): arm down and forward.
-      const side = p.hand > 0 ? 1 : -1;
-      const arm = up.clone().multiplyScalar(-1).addScaledVector(fwd, 0.45).addScaledVector(right, 0.25 * side).normalize();
-      const fore = up.clone().multiplyScalar(-0.6).addScaledVector(fwd, 0.8).normalize();
-      this.aimArm(side > 0 ? 'r' : 'l', arm, fore, this.armW);
+    const arm = fwd.clone().addScaledVector(new THREE.Vector3(0, 1, 0), -0.1).normalize();
+    this.aimArm('r', arm, fwd, this.armW);
+    this.aimArm('l', arm, fwd, this.armW);
+  }
+
+  /**
+   * One frame of the dribble: advance its rhythm, put the dribbling hand where the ball (or
+   * the hand coming back up for it) is, and return the ball's position. `speed` in m/s.
+   */
+  private dribble(p: SimPlayer, dt: number, speed: number): THREE.Vector3 {
+    const s = this.scale;
+    // Rhythm: on the move, locked to the steps: a whole number of bounces per loop, nearest
+    // to ~2.3 a second, with a bounce landing on the dribbling-side foot (at a jog that is
+    // a bounce on every step). Standing, a steady ~2.3 bounces a second.
+    let loco: Clip | null = null;
+    let best = 0.5;
+    for (const name of ['Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop'] as Clip[]) {
+      const w = this.weights.get(name) ?? 0;
+      if (w > best && this.strikes[name]) [loco, best] = [name, w];
     }
+    let freq = 2.3;
+    let lock: { u: number; strike: number; n: number } | null = null;
+    if (loco) {
+      const a = this.actions.get(loco)!;
+      const dur = a.getClip().duration;
+      const cycle = a.timeScale / dur; // loops per second
+      const n = Math.max(1, Math.round(2.3 / cycle)); // bounces per loop
+      freq = n * cycle;
+      lock = { u: a.time / dur, strike: this.strikes[loco]![p.hand > 0 ? 'r' : 'l'], n };
+    }
+    const period = THREE.MathUtils.clamp(1 / freq, 0.3, 0.8);
+    // Higher on the run (the ball is pushed out ahead), lower standing.
+    const run = THREE.MathUtils.clamp(speed / 5, 0, 1);
+    const catchY = (0.84 + 0.12 * run) * s;
+    const d = makeDribble(period, catchY, catchY - 0.09 * s);
+    this.dribblePhase += dt / period;
+    if (lock) {
+      const bounce = d.contact + d.tFall / d.period; // phase of the bounce
+      const want = lock.n * (lock.u - lock.strike) + bounce;
+      let diff = want - this.dribblePhase;
+      diff -= Math.round(diff);
+      this.dribblePhase += diff * Math.min(1, dt * 3);
+    }
+    this.dribblePhase -= Math.floor(this.dribblePhase);
+    const smp = sampleDribble(d, this.dribblePhase);
+
+    const fwd = new THREE.Vector3(Math.sin(p.facing), 0, Math.cos(p.facing));
+    const up = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(fwd, up);
+    const side = p.hand > 0 ? 1 : -1;
+    const base = new THREE.Vector3(p.x, 0, p.z).addScaledVector(right, side * 0.3 * s);
+    const handFwd = 0.2 * s + 0.05 * Math.min(speed, 6);
+    const ball = base.clone().addScaledVector(fwd, handFwd + 0.08 * Math.min(speed, 6) * smp.out).setY(smp.ballY);
+
+    if (this.dribW > 0.01) {
+      // Lean over the ball: chest forward and down towards the dribbling side.
+      const chest = this.bones.spine_02;
+      if (chest) {
+        const lean = new THREE.Quaternion()
+          .setFromAxisAngle(fwd, THREE.MathUtils.degToRad(8) * side * this.dribW)
+          .multiply(new THREE.Quaternion().setFromAxisAngle(right, -THREE.MathUtils.degToRad(12) * this.dribW));
+        const world = chest.getWorldQuaternion(new THREE.Quaternion()).premultiply(lean);
+        chest.quaternion.copy(chest.parent!.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
+        chest.updateMatrixWorld(true);
+      }
+      // Palm on top of the ball, fingers forward and down; elbow out and back.
+      const fingers = fwd.clone().multiplyScalar(0.75).addScaledVector(up, -0.45).addScaledVector(right, 0.15 * side).normalize();
+      // Palm faces down, made square to the fingers the way the rig will (else the hand ends up
+      // off the spot the wrist was worked out for).
+      const palm = up.clone().negate();
+      palm.addScaledVector(fingers, -palm.dot(fingers)).normalize();
+      const held = base.clone().addScaledVector(fwd, handFwd).setY(smp.handY);
+      const wrist = held.addScaledVector(fingers, -0.075 * s).addScaledVector(palm, -(BALL_R + 0.015) * s);
+      const pole = right.clone().multiplyScalar(0.8 * side).addScaledVector(fwd, -0.5).addScaledVector(up, -0.3);
+      const k = side > 0 ? 'r' : 'l';
+      const names = [`upperarm_${k}`, `lowerarm_${k}`, `hand_${k}`];
+      const before = names.map((n) => this.bones[n].quaternion.clone());
+      this.ik.reach(k, wrist, pole, fingers, palm);
+      if (this.dribW < 0.999) {
+        names.forEach((n, i) => this.bones[n].quaternion.slerpQuaternions(before[i], this.bones[n].quaternion.clone(), this.dribW));
+        this.root.updateMatrixWorld(true);
+      }
+    }
+    // In the hand, the ball is wherever the hand actually is (also while the arm blends in).
+    return smp.inHand ? this.anchor.hand(side > 0 ? 'r' : 'l', ball) : ball;
   }
 
   private aimArm(side: 'l' | 'r', upperDir: THREE.Vector3, foreDir: THREE.Vector3, w: number) {
@@ -250,6 +370,11 @@ export class Avatar {
   ballAnchor(p: SimPlayer, out = new THREE.Vector3()): THREE.Vector3 | null {
     if (p.action !== 'move' || !p.move) return null;
     return this.anchor.track(MOVE_CLIPS[p.move].ball, p.actionT, out);
+  }
+
+  /** Where this player has the ball in this frame's pose: in a move, or dribbling (null if neither). */
+  heldBall(p: SimPlayer, out = new THREE.Vector3()): THREE.Vector3 | null {
+    return this.ballAnchor(p, out) ?? (this.dribbleBall ? out.copy(this.dribbleBall) : null);
   }
 
   /** Ball centre in one hand's palm, from the current pose. */

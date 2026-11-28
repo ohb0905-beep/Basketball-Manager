@@ -43,8 +43,12 @@ export class Rig {
   /** Rest-pose reference frames (primary = towards the child joint, secondary as noted). */
   private readonly frames: Record<string, { p: THREE.Vector3; s: THREE.Vector3 }> = {};
 
-  constructor(template: THREE.Object3D) {
-    this.root = SkeletonUtils.clone(template);
+  /**
+   * `template` must be in its rest pose. With `copy` false the rig poses that skeleton itself
+   * (for IK on a live character: build it before any animation has run).
+   */
+  constructor(template: THREE.Object3D, copy = true) {
+    this.root = copy ? SkeletonUtils.clone(template) : template;
     this.root.updateMatrixWorld(true);
     this.root.traverse((o) => {
       if (!(o as THREE.Bone).isBone) return;
@@ -95,8 +99,9 @@ export class Rig {
 
   /** Two-bone IK: root joint `a`, middle `b`, end `c`; pole = direction the middle joint points. */
   private limb(a: string, b: string, c: string, target: THREE.Vector3, pole: THREE.Vector3) {
-    const la = this.boneLength(a, b);
-    const lb = this.boneLength(b, c);
+    // Lengths from the current pose: animation clips may carry their own bone offsets.
+    const la = this.wpos(a).distanceTo(this.wpos(b));
+    const lb = this.wpos(b).distanceTo(this.wpos(c));
     const s = this.wpos(a);
     const toT = target.clone().sub(s);
     const d = THREE.MathUtils.clamp(toT.length(), Math.abs(la - lb) + 1e-3, la + lb - 1e-3);
@@ -137,6 +142,16 @@ export class Rig {
         this.setWorld(name, q);
       }
     }
+  }
+
+  /**
+   * Put one hand on a world-space wrist target, on top of whatever pose the skeleton has,
+   * then turn the hand: fingers along `fingers`, palm facing `palm`. The caller updates
+   * matrices before (after the animation mixer) and blends if it wants less than all of it.
+   */
+  reach(side: 'l' | 'r', target: THREE.Vector3, pole: THREE.Vector3, fingers: THREE.Vector3, palm: THREE.Vector3) {
+    this.limb(`upperarm_${side}`, `lowerarm_${side}`, `hand_${side}`, target, pole);
+    this.orient(`hand_${side}`, fingers.clone().normalize(), palm.clone().normalize());
   }
 
   solve(pose: Pose) {

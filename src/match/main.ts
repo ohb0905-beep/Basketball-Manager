@@ -189,7 +189,7 @@ const demo = createDemo({
   camera,
 });
 match.anchor = (p) => {
-  const a = avatars[p.id].ballAnchor(p, new THREE.Vector3());
+  const a = avatars[p.id].heldBall(p, new THREE.Vector3());
   return a ? { x: a.x, y: a.y, z: a.z } : null;
 };
 
@@ -344,7 +344,9 @@ function frame(dt: number) {
 
   let t: { x: number; y: number; z: number } = ballBody.body.translation();
   const r = ballBody.body.rotation();
-  // During a move the ball is drawn exactly in the hands of this frame's pose.
+  // In a move or a dribble the ball is drawn exactly where this frame's pose has it.
+  const holder = match.holder;
+  if (holder && !inDemo) t = avatars[holder.id].heldBall(holder, anchorTmp) ?? t;
   if (match.ballKind === 'shot' && !inDemo) {
     for (const [i, p] of match.players.entries()) {
       const a = p.action === 'move' ? avatars[i].ballAnchor(p, anchorTmp) : null;
