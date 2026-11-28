@@ -119,6 +119,12 @@ export type Action = 'none' | 'move' | 'pass' | 'catch' | 'jump' | 'contest' | '
  * `switch` the two defenders swap who they guard.
  */
 export type Coverage = 'drop' | 'hedge' | 'switch';
+
+/** Kinds of pass: how it is thrown and how it travels. */
+export type PassKind = 'chest' | 'bounce' | 'lob' | 'overhead';
+export const PASS_LABEL: Record<PassKind, string> = { chest: '체스트 패스', bounce: '바운스 패스', lob: '롭 패스', overhead: '오버헤드 패스' };
+/** Where a bounce pass hits the floor, as a fraction of the way. */
+const BOUNCE_AT = 0.62;
 export const COVERAGE_LABEL: Record<Coverage, string> = { drop: '드롭', hedge: '헤지', switch: '스위치' };
 
 /** How long a contest lasts and how long its jump is (s). */
@@ -163,6 +169,10 @@ export type SimPlayer = {
   boxOut: boolean;
   /** Where the ball was taken on a rebound jump (action 'jump'), for the hands. */
   reach: V3 | null;
+  /** The pass this player threw (action 'pass'), for the arms. */
+  passKind: PassKind;
+  /** A pass is on its way to this player (hands up to take it). */
+  passIn: boolean;
 };
 
 export type Phase = 'tipoff' | 'advance' | 'half' | 'shot' | 'loose' | 'made' | 'dead' | 'break' | 'final';
@@ -171,7 +181,7 @@ export type GameEvent = { clock: string; quarter: number; text: string; team?: 0
 
 type Ball =
   | { kind: 'held'; holder: number; dribbleT: number }
-  | { kind: 'pass'; from: number; to: number; t: number; dur: number; sx: number; sy: number; sz: number; steal: number | null }
+  | { kind: 'pass'; from: number; to: number; t: number; dur: number; sx: number; sy: number; sz: number; steal: number | null; pass: PassKind }
   | { kind: 'shot'; shooter: number; t: number; dur: number; three: boolean; touched: boolean; move: MoveName }
   | { kind: 'loose'; t: number; lastTeam: 0 | 1 }
   | { kind: 'dead'; t: number };
@@ -322,6 +332,8 @@ export class Match {
           contest: null,
           boxOut: false,
           reach: null,
+          passKind: 'chest',
+          passIn: false,
         });
       });
     }
@@ -856,10 +868,34 @@ export class Match {
     }
   }
 
+  /**
+   * Pick the pass for the lane: over the top to a big near the rim with a defender in the
+   * way (lob), long outlets overhead, under a defender's hands in the lane (bounce), else a
+   * chest pass.
+   */
+  passKindFor(from: SimPlayer, to: SimPlayer): PassKind {
+    const dist = Math.hypot(to.x - from.x, to.z - from.z);
+    let lane = 99; // closest defender to the passing lane (middle part)
+    for (const q of this.players) {
+      if (q.team === from.team) continue;
+      const t = ((q.x - from.x) * (to.x - from.x) + (q.z - from.z) * (to.z - from.z)) / (dist * dist || 1);
+      if (t < 0.2 || t > 0.9) continue;
+      lane = Math.min(lane, Math.hypot(q.x - (from.x + t * (to.x - from.x)), q.z - (from.z + t * (to.z - from.z))));
+    }
+    const hoop = attackHoop(to.team);
+    if (Math.hypot(to.x - hoop.x, to.z - hoop.z) < 3 && lane < 1.6) return 'lob';
+    if (dist > 10) return 'overhead';
+    if (lane < 1.4 && dist < 8) return 'bounce';
+    return 'chest';
+  }
+
   private pass(from: SimPlayer, to: SimPlayer) {
     const dist = Math.hypot(to.x - from.x, to.z - from.z);
-    const dur = 0.25 + dist / 13;
-    // Steal check: a defender close to the passing lane.
+    const kind = this.passKindFor(from, to);
+    // A lob floats, a bounce pass loses a little to the floor.
+    const dur = (0.25 + dist / 13) * (kind === 'lob' ? 1.5 : kind === 'bounce' ? 1.15 : 1);
+    // Steal check: a defender close to the passing lane (harder to get to a lob or a bounce).
+    const hard = kind === 'lob' ? 0.35 : kind === 'bounce' ? 0.7 : 1;
     let steal: number | null = null;
     for (const q of this.players) {
       if (q.team === from.team) continue;
@@ -868,14 +904,22 @@ export class Match {
       const px = from.x + t * (to.x - from.x);
       const pz = from.z + t * (to.z - from.z);
       const off = Math.hypot(q.x - px, q.z - pz);
-      const chance = off < 0.9 ? 0.05 + (q.def.r.def / 100) * 0.12 - (from.def.r.pass / 100) * 0.06 : 0;
+      const chance = off < 0.9 ? (0.05 + (q.def.r.def / 100) * 0.12 - (from.def.r.pass / 100) * 0.06) * hard : 0;
       if (chance > 0 && this.rnd() < chance) steal = q.id;
     }
-    const s = this.ballHand(from);
-    this.ball = { kind: 'pass', from: from.id, to: steal ?? to.id, t: 0, dur, sx: s.x, sy: s.y, sz: s.z, steal };
+    // Thrown from the chest, from over the head, or pushed from the waist.
+    const sc = from.def.heightM / 1.81;
+    const fx = Math.sin(from.facing);
+    const fz = Math.cos(from.facing);
+    const y = (kind === 'lob' || kind === 'overhead' ? 2.0 : kind === 'bounce' ? 1.05 : 1.3) * sc;
+    const s = { x: from.x + fx * 0.4 * sc, y, z: from.z + fz * 0.4 * sc };
+    this.ball = { kind: 'pass', from: from.id, to: steal ?? to.id, t: 0, dur, sx: s.x, sy: s.y, sz: s.z, steal, pass: kind };
     from.action = 'pass';
     from.actionT = 0;
+    from.passKind = kind;
+    this.players[steal ?? to.id].passIn = true;
     this.lastPass = steal === null ? { from: from.id, t: this.time } : null;
+    if (kind !== 'chest') this.log(`${from.def.name}의 ${PASS_LABEL[kind]}`, from.team);
   }
 
   private shoot(h: SimPlayer, forced?: MoveName) {
@@ -1157,12 +1201,22 @@ export class Match {
         const to = this.players[b.to];
         const e = this.ballHand(to);
         const k = Math.min(1, b.t / b.dur);
-        this.body.hold({
-          x: b.sx + (e.x - b.sx) * k,
-          y: b.sy + (e.y - b.sy) * k + Math.sin(k * Math.PI) * 0.35,
-          z: b.sz + (e.z - b.sz) * k,
-        });
+        // Caught at the chest.
+        const ey = 1.3 * (to.def.heightM / 1.81);
+        let y: number;
+        if (b.pass === 'bounce') {
+          // Down to the floor two thirds of the way, up into the hands.
+          if (k < BOUNCE_AT) {
+            const a = k / BOUNCE_AT;
+            y = b.sy + (0.12 - b.sy) * a * (0.6 + 0.4 * a);
+          } else y = 0.12 + (ey - 0.12) * Math.sin(((k - BOUNCE_AT) / (1 - BOUNCE_AT)) * Math.PI * 0.5);
+        } else {
+          const arc = b.pass === 'lob' ? 1.4 : b.pass === 'overhead' ? 0.6 : 0.15;
+          y = b.sy + (ey - b.sy) * k + Math.sin(k * Math.PI) * arc;
+        }
+        this.body.hold({ x: b.sx + (e.x - b.sx) * k, y, z: b.sz + (e.z - b.sz) * k });
         if (k >= 1) {
+          to.passIn = false;
           const toP = this.players[b.to];
           if (b.steal !== null) {
             toP.stats.stl++;

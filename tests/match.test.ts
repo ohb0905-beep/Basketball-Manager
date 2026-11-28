@@ -168,3 +168,21 @@ test('defenders box out when a shot goes up, and rebounds above the head are jum
   expect(boxTicks / shotTicks).toBeGreaterThan(0.5);
   expect(jumps).toBeGreaterThan(5);
 });
+
+test('passes vary with the lane: bounce passes hit the floor, lobs float, the rest go flat', () => {
+  const ball = simpleBall();
+  const m = new Match(HOME, AWAY, ball, { quarterSec: 720, seed: 4 });
+  let minY = 9;
+  let maxY = 0;
+  for (let i = 0; i < 120 * 60 * 30 && m.phase !== 'final'; i++) {
+    m.step(1 / 120);
+    if (m.ballKind === 'pass') {
+      minY = Math.min(minY, ball.pos().y);
+      maxY = Math.max(maxY, ball.pos().y);
+    }
+  }
+  const text = m.events.map((e) => e.text).join('\n');
+  expect(text).toContain('바운스 패스');
+  expect(minY).toBeLessThan(0.15); // a bounce pass off the floor
+  expect(maxY).toBeGreaterThan(2.4); // a lob or an overhead pass
+});

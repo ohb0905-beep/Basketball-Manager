@@ -302,20 +302,42 @@ export class Avatar {
     this.reboundHands(p, holding);
 
     // Dribbling: the hand rides the ball (IK on top of the clip).
-    const dribbling = holding && !moving && p.action !== 'pass' && p.action !== 'jump';
+    const dribbling = holding && !moving && p.action !== 'pass' && p.action !== 'jump' && p.action !== 'catch';
     if (dribbling && !this.dribbling) this.dribblePhase = 0; // the ball is in the hand now
     this.dribbling = dribbling;
     this.dribW += ((dribbling ? 1 : 0) - this.dribW) * Math.min(1, dt * 15);
     this.dribbleBall = dribbling ? this.dribble(p, dt, speed * this.scale) : null;
 
-    // Pass: both arms forward.
-    const want = p.action === 'pass' && !moving ? 1 : 0;
-    this.armW += (want - this.armW) * Math.min(1, dt * 12);
-    if (this.armW < 0.02) return;
+    this.passArms(p, dt, holding);
+  }
+
+  /**
+   * Arms for passing and catching. Passer: from the chest (chest), from the waist pushed
+   * down (bounce) or from over the head (lob, overhead), arms extending after the ball with
+   * the thumbs turning down. Receiver: hands up and out to the ball, then the catch held at
+   * the chest.
+   */
+  private catchBall: THREE.Vector3 | null = null;
+  private passArms(p: SimPlayer, dt: number, holding: boolean) {
+    this.catchBall = null;
+    const s = this.scale;
     const fwd = new THREE.Vector3(Math.sin(p.facing), 0, Math.cos(p.facing));
-    const arm = fwd.clone().addScaledVector(new THREE.Vector3(0, 1, 0), -0.1).normalize();
-    this.aimArm('r', arm, fwd, this.armW);
-    this.aimArm('l', arm, fwd, this.armW);
+    const base = this.root.position;
+    const at = (f: number, y: number) => base.clone().addScaledVector(fwd, f * s).setY(base.y + y * s);
+    let target: THREE.Vector3 | null = null;
+    if (p.action === 'pass') {
+      const k = THREE.MathUtils.smoothstep(p.actionT, 0, 0.22);
+      const high = p.passKind === 'lob' || p.passKind === 'overhead';
+      const [y0, y1] = high ? [1.95, 1.9] : p.passKind === 'bounce' ? [1.05, 0.8] : [1.3, 1.28];
+      target = at(0.3 + 0.32 * k, y0 + (y1 - y0) * k);
+    } else if (p.passIn) target = at(0.5, 1.3);
+    else if (p.action === 'catch' && holding) {
+      target = at(0.32, 1.28);
+      this.catchBall = target;
+    }
+    this.armW += ((target ? 1 : 0) - this.armW) * Math.min(1, dt * 14);
+    if (this.armW < 0.02 || !target) return;
+    this.twoHands(target, p.facing, this.armW);
   }
 
   /** Both hands to a point (wrists placed so a ball would sit between the palms). */
@@ -633,15 +655,6 @@ export class Avatar {
     return smp.inHand ? this.anchor.hand(side > 0 ? 'r' : 'l', ball) : ball;
   }
 
-  private aimArm(side: 'l' | 'r', upperDir: THREE.Vector3, foreDir: THREE.Vector3, w: number) {
-    const ua = this.bones[`upperarm_${side}`];
-    const la = this.bones[`lowerarm_${side}`];
-    const hand = this.bones[`hand_${side}`];
-    if (!ua || !la || !hand) return;
-    aimBone(ua, la, upperDir, w);
-    aimBone(la, hand, foreDir, w);
-  }
-
   /** Where the ball is while this player's move holds it (null once released, or no move). */
   ballAnchor(p: SimPlayer, out = new THREE.Vector3()): THREE.Vector3 | null {
     if (p.action !== 'move' || !p.move) return null;
@@ -650,7 +663,8 @@ export class Avatar {
 
   /** Where this player has the ball in this frame's pose: in a move, dribbling, or a rebound in both hands. */
   heldBall(p: SimPlayer, out = new THREE.Vector3()): THREE.Vector3 | null {
-    return this.ballAnchor(p, out) ?? (this.dribbleBall ? out.copy(this.dribbleBall) : this.reboundBall ? out.copy(this.reboundBall) : null);
+    const b = this.dribbleBall ?? this.reboundBall ?? this.catchBall;
+    return this.ballAnchor(p, out) ?? (b ? out.copy(b) : null);
   }
 
   /** Ball centre in one hand's palm, from the current pose. */
@@ -662,24 +676,4 @@ export class Avatar {
   headPos(out: THREE.Vector3): THREE.Vector3 {
     return this.bones.Head ? this.bones.Head.getWorldPosition(out) : out.copy(this.root.position);
   }
-}
-
-const _a = new THREE.Vector3();
-const _b = new THREE.Vector3();
-const _q = new THREE.Quaternion();
-const _wq = new THREE.Quaternion();
-const _pq = new THREE.Quaternion();
-
-/** Rotate `bone` so the direction to `child` points along `dir` (world), blended by w. */
-function aimBone(bone: THREE.Bone, child: THREE.Object3D, dir: THREE.Vector3, w: number) {
-  bone.getWorldPosition(_a);
-  child.getWorldPosition(_b);
-  const cur = _b.sub(_a).normalize();
-  _q.setFromUnitVectors(cur, dir);
-  bone.getWorldQuaternion(_wq);
-  _wq.premultiply(_q);
-  bone.parent!.getWorldQuaternion(_pq);
-  _pq.invert().multiply(_wq);
-  bone.quaternion.slerp(_pq, w);
-  bone.updateMatrixWorld(true);
 }
