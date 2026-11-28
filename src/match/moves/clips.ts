@@ -782,7 +782,7 @@ const dunk: MoveDef = {
     },
     { t: 0.9, pose: { hips: [0, 1.38, 0.08], travel: [0, 1.72], footR: [-0.15, 0.48, 1.72], footL: [0.15, 0.5, 1.67], handR: [-0.17, 2.46, 0.46], handL: [0.17, 2.46, 0.46] } },
     {
-      t: 1.1,
+      t: 1.24, // let go at ~0.92, a 0.3 s drop to the floor
       pose: {
         hips: [0, 0.8, 0.02],
         hipsRot: [12, 0, 0],
@@ -804,7 +804,7 @@ const dunk: MoveDef = {
         curlL: 0.3,
       },
     },
-    { t: 1.45, pose: { ...STAND, hips: [0, 0.9, -0.05], footR: [-0.16, 0.086, 1.79], footL: [0.16, 0.086, 1.73] } },
+    { t: 1.58, pose: { ...STAND, hips: [0, 0.9, -0.05], footR: [-0.16, 0.086, 1.79], footL: [0.16, 0.086, 1.73] } },
   ],
   ball: [
     [0, 'both'],

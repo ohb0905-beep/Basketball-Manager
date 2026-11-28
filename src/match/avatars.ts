@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import type { SimPlayer } from './engine';
+import { HOOP } from '../court/spec';
+import { attackHoop, MOVE_TIMING, type SimPlayer } from './engine';
 import { BALL_R, makeDribble, sampleDribble } from './dribble';
 import { HandAnchor } from './moves/ballAnchor';
 import { MOVE_CLIPS, type MoveName } from './moves/clips';
@@ -148,6 +149,8 @@ export class Avatar {
   private readonly weights = new Map<string, number>();
   private readonly anchor: HandAnchor;
   private readonly dunkLift: number;
+  /** Lift of the body while hanging on the rim (where the drop after a dunk starts from). */
+  private hangY: number | null = null;
   private moveSeq = -1;
   private readonly bones: Record<string, THREE.Bone> = {};
   private readonly scale: number;
@@ -219,6 +222,7 @@ export class Avatar {
       const a = this.actions.get(p.move!)!;
       if (p.moveSeq !== this.moveSeq) {
         this.moveSeq = p.moveSeq;
+        this.hangY = null;
         a.reset().play();
         a.timeScale = 0;
       }
@@ -251,12 +255,15 @@ export class Avatar {
       // Extra lift over the clip's own jump, peaking from the slam through the hang.
       const t = p.actionT;
       const up = THREE.MathUtils.smoothstep(t, 0.3, 0.6);
-      const down = 1 - THREE.MathUtils.smoothstep(t, 0.9, 1.08);
-      this.root.position.y = this.dunkLift * up * down;
+      // After letting go of the rim the drop starts from where the body hung and speeds up
+      // like a fall (the clip lands at 1.24).
+      const k = THREE.MathUtils.clamp((t - 0.9) / (1.22 - 0.9), 0, 1);
+      this.root.position.y = t < 0.9 ? this.dunkLift * up : (this.hangY ?? this.dunkLift) * (1 - k * k);
     }
 
     this.mixer.update(dt);
     this.root.updateMatrixWorld(true);
+    if (moving && p.move === 'dunk') this.rimGrab(p);
 
     // Dribbling: the hand rides the ball (IK on top of the clip).
     const dribbling = holding && !moving && p.action !== 'pass';
@@ -273,6 +280,66 @@ export class Avatar {
     const arm = fwd.clone().addScaledVector(new THREE.Vector3(0, 1, 0), -0.1).normalize();
     this.aimArm('r', arm, fwd, this.armW);
     this.aimArm('l', arm, fwd, this.armW);
+  }
+
+  /**
+   * After the slam the hands take hold of the rim: two grips on the front of the ring
+   * (the side facing the player), palms over it, fingers curled round. The body hangs at
+   * a height the arms can reach from, then lets go and drops to the landing.
+   */
+  private rimGrab(p: SimPlayer) {
+    const t = p.actionT;
+    const slam = MOVE_TIMING.dunk.release;
+    const letGo = 1 - THREE.MathUtils.smoothstep(t, 0.88, 0.95);
+    // Hands snap onto the rim; the body settles into the hang more slowly (it is falling).
+    const w = THREE.MathUtils.smoothstep(t, slam - 0.02, slam + 0.05) * letGo;
+    const wHang = THREE.MathUtils.smoothstep(t, slam, slam + 0.22) * letGo;
+    if (w < 0.01) return;
+    const hoop = attackHoop(p.team);
+    const C = new THREE.Vector3(hoop.x, hoop.y, hoop.z);
+    const up = new THREE.Vector3(0, 1, 0);
+    // From the player to the rim (horizontal), and across.
+    const u = C.clone().sub(this.root.position).setY(0);
+    if (u.lengthSq() < 1e-6) u.set(Math.sin(p.facing), 0, Math.cos(p.facing));
+    u.normalize();
+    const across = new THREE.Vector3().crossVectors(u, up); // the player's right
+    const R = HOOP.rimInnerDiameterM / 2 + HOOP.rimTubeRadiusM;
+    const ang = THREE.MathUtils.degToRad(32);
+    const grip = (side: number) =>
+      C.clone()
+        .addScaledVector(u, -R * Math.cos(ang))
+        .addScaledVector(across, side * R * Math.sin(ang))
+        .setY(hoop.y + HOOP.rimTubeRadiusM);
+
+    // Hang: lift or lower the body so the shoulders are within reach below the grips.
+    const bones = this.bones;
+    const sh = bones.upperarm_r.getWorldPosition(new THREE.Vector3()).add(bones.upperarm_l.getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5);
+    const g = grip(1).add(grip(-1)).multiplyScalar(0.5);
+    const arm =
+      bones.upperarm_r.getWorldPosition(new THREE.Vector3()).distanceTo(bones.lowerarm_r.getWorldPosition(new THREE.Vector3())) +
+      bones.lowerarm_r.getWorldPosition(new THREE.Vector3()).distanceTo(bones.hand_r.getWorldPosition(new THREE.Vector3()));
+    const reach = 0.92 * arm; // arms nearly straight, as when hanging
+    const dh = Math.hypot(g.x - sh.x, g.z - sh.z);
+    const below = Math.sqrt(Math.max(0, reach * reach - dh * dh));
+    this.root.position.y += wHang * (g.y - below - sh.y);
+    if (wHang > 0.5 && t < 0.9) this.hangY = this.root.position.y;
+    this.root.updateMatrixWorld(true);
+
+    // Hands over the ring: wrist on the court side of the tube, fingers over it and down.
+    for (const [k, side] of [['r', 1], ['l', -1]] as const) {
+      const gp = grip(side);
+      const toCentre = C.clone().sub(gp).setY(0).normalize();
+      const fingers = toCentre.clone().multiplyScalar(0.55).addScaledVector(up, -0.85).normalize();
+      const palm = toCentre.clone().negate().addScaledVector(up, -0.2);
+      palm.addScaledVector(fingers, -palm.dot(fingers)).normalize();
+      const wrist = gp.clone().addScaledVector(toCentre, -0.05 * this.scale).addScaledVector(up, 0.06 * this.scale);
+      const pole = across.clone().multiplyScalar(side * 0.7).addScaledVector(u, -0.5).addScaledVector(up, -0.3);
+      const names = [`upperarm_${k}`, `lowerarm_${k}`, `hand_${k}`];
+      const before = names.map((n) => bones[n].quaternion.clone());
+      this.ik.reach(k, wrist, pole, fingers, palm);
+      if (w < 0.999) names.forEach((n, i) => bones[n].quaternion.slerpQuaternions(before[i], bones[n].quaternion.clone(), w));
+      this.root.updateMatrixWorld(true);
+    }
   }
 
   /**
