@@ -51,8 +51,12 @@ export type Pose = {
   travel?: Vec2;
 };
 
-/** A key lists only what changes; fields it leaves out hold the previous key's value. */
-export type Key = { t: number; pose: Partial<Pose> };
+/**
+ * A key lists only what changes; fields it leaves out hold the previous key's value.
+ * `travelVel` pins the travel's velocity at this key (m/s, [x, z]) instead of letting the
+ * curve choose it: a move entered at a run starts with the runner's speed.
+ */
+export type Key = { t: number; pose: Partial<Pose>; travelVel?: Vec2 };
 export type FullKey = { t: number; pose: Pose };
 
 /** Ankle height with the foot flat on the floor. */
@@ -120,8 +124,13 @@ class Channel {
   constructor(
     private readonly ts: number[],
     private readonly ys: number[],
+    /** Velocities to use at some knots instead of the computed ones. */
+    fixed?: (number | undefined)[],
   ) {
     this.m = tangents(ts, ys);
+    fixed?.forEach((v, i) => {
+      if (v !== undefined) this.m[i] = v;
+    });
   }
   at(t: number): number {
     const { ts, ys, m } = this;
@@ -223,9 +232,13 @@ export class PoseTrack {
         this.channels.set(f, [new Channel(ts, filled as number[])]);
       } else {
         const dim = (first as number[]).length;
+        const fixed = f === 'travel' ? raw.map((k) => k.travelVel) : null;
         this.channels.set(
           f,
-          Array.from({ length: dim }, (_, c) => new Channel(ts, (filled as number[][]).map((v) => v[c]))),
+          Array.from(
+            { length: dim },
+            (_, c) => new Channel(ts, (filled as number[][]).map((v) => v[c]), fixed?.map((v) => v?.[c])),
+          ),
         );
       }
     }

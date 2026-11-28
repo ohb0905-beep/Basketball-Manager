@@ -4,7 +4,7 @@
 // engine holds it in hands, carries passes kinematically and launches shots with a real
 // velocity, then reads where it goes.
 import { COURT, HOOP, hoopCenter } from '../court/spec';
-import { MOVE_CLIPS, DRIBBLE_MOVES, dribbleFor, endHand, isDribbleMove, type MoveName } from './moves/clips';
+import { MOVE_CLIPS, DRIBBLE_MOVES, DRIVE_ENTRY, dribbleFor, endHand, entrySpeed, isDribbleMove, type MoveName } from './moves/clips';
 import { PoseTrack } from './moves/keys';
 import type { PlayerDef, TeamDef } from './roster';
 
@@ -45,21 +45,38 @@ const AIR = Object.fromEntries(
  * planted on it), measured along the line to the hoop at the start of the move. Layups and
  * dunks also have to reach the rim by the release from wherever they started: the
  * difference is made up in the air, where it cannot slide a foot.
+ *
+ * The player's own velocity carries into the move: a move keyed to start at a run (drive
+ * finishes) picks the runner up at that speed, and whatever differs from the keyed speed
+ * fades out over ENTRY_FADE seconds, so there is no dead stop at the start of a move.
  */
-export type MovePlan = { from: { x: number; z: number }; ux: number; uz: number; scale: number; extra: number; win: [number, number] };
+export type MovePlan = {
+  from: { x: number; z: number };
+  ux: number;
+  uz: number;
+  scale: number;
+  extra: number;
+  win: [number, number];
+  /** Entry velocity the clip does not already have (m/s, world), faded out at the start. */
+  res: { x: number; z: number };
+};
 
-export function movePlan(move: MoveName, x: number, z: number, hoop: V3, heightM: number): MovePlan {
+const ENTRY_FADE = 0.1;
+
+export function movePlan(move: MoveName, x: number, z: number, hoop: V3, heightM: number, vIn = { x: 0, z: 0 }): MovePlan {
   const dist = Math.hypot(hoop.x - x, hoop.z - z);
   const ux = (hoop.x - x) / (dist || 1);
   const uz = (hoop.z - z) / (dist || 1);
   const scale = heightM / 1.81;
-  const plan: MovePlan = { from: { x, z }, ux, uz, scale, extra: 0, win: [0, 1] };
+  const keyed = entrySpeed(move) * scale;
+  const res = { x: vIn.x - ux * keyed, z: vIn.z - uz * keyed };
+  const plan: MovePlan = { from: { x, z }, ux, uz, scale, extra: 0, win: [0, 1], res };
   const air = AIR[move];
   if ((move === 'layup' || move === 'dunk') && air) {
     // At the rim for the release (the slam); the clip's own drift then carries on under it.
     const end = MOVE_TIMING[move].release;
     const stop = (move === 'dunk' ? 0.56 : 0.5) * scale;
-    const clip = TRACKS[move].travel(end)[1] * scale;
+    const clip = TRACKS[move].travel(end)[1] * scale + (res.x * ux + res.z * uz) * ENTRY_FADE * (1 - Math.exp(-end / ENTRY_FADE));
     plan.extra = Math.max(-0.8 * clip, dist - stop - clip);
     plan.win = [air[0], end];
   }
@@ -74,7 +91,11 @@ export function movePos(plan: MovePlan, move: MoveName, t: number): { x: number;
   // The player's left when facing the hoop.
   const lx = plan.uz;
   const lz = -plan.ux;
-  return { x: plan.from.x + plan.ux * fwd + lx * left, z: plan.from.z + plan.uz * fwd + lz * left };
+  const carry = ENTRY_FADE * (1 - Math.exp(-t / ENTRY_FADE));
+  return {
+    x: plan.from.x + plan.ux * fwd + lx * left + plan.res.x * carry,
+    z: plan.from.z + plan.uz * fwd + lz * left + plan.res.z * carry,
+  };
 }
 
 export type V3 = { x: number; y: number; z: number };
@@ -138,6 +159,8 @@ export type MatchOptions = { quarterSec?: number; seed?: number };
 const HALF_L = COURT.lengthM / 2;
 const HALF_W = COURT.widthM / 2;
 const G = 9.81;
+/** How hard players can brake or accelerate on the floor (m/s^2, per axis as moveAll applies it). */
+const BRAKE = 9;
 const RIM_R = HOOP.rimInnerDiameterM / 2;
 
 /** Team 0 attacks +X (the 'away' hoop), team 1 attacks -X. */
@@ -245,7 +268,7 @@ export class Match {
           actionT: 0,
           move: null,
           moveSeq: 0,
-          movePlan: { from: { x: 0, z: 0 }, ux: 0, uz: 1, scale: 1, extra: 0, win: [0, 1] },
+          movePlan: { from: { x: 0, z: 0 }, ux: 0, uz: 1, scale: 1, extra: 0, win: [0, 1], res: { x: 0, z: 0 } },
           hand: 1,
           stunT: 0,
           stance: false,
@@ -452,10 +475,22 @@ export class Match {
         h.urgency = 1;
         const dist = Math.hypot(h.x - hoop.x, h.z - hoop.z);
         const f = this.driveFinish;
+        const speed = Math.hypot(h.vx, h.vz);
+        if (f === 'jumper' || f === 'fadeaway') {
+          // Pull-up: brake to a stop (jump stop) so the shot starts from the floor, not a sprint.
+          if (dist < 5.4 + (speed * speed) / (2 * BRAKE) + 0.3) {
+            h.tx = h.x;
+            h.tz = h.z;
+          }
+          if (speed < 1 && dist < 6.2) this.shoot(h, this.openness(h) < 1.4 ? 'fadeaway' : 'jumper');
+        } else {
+          // Run-in finishes are keyed for a drive at DRIVE_ENTRY: ease to that speed on the way in.
+          const trigger = f === 'floater' ? 4.2 : f === 'dunk' ? 2.4 : 2.2;
+          if (dist < trigger + 2.5) h.urgency = Math.min(1, (DRIVE_ENTRY * (h.def.heightM / 1.81)) / this.topSpeed(h));
+        }
         if (f === 'dunk' && dist < 2.4) this.shoot(h, 'dunk');
         else if (f === 'layup' && dist < 2.2) this.shoot(h, 'layup');
         else if (f === 'floater' && dist < 4.2 && dist > 2.6) this.shoot(h, 'floater');
-        else if ((f === 'jumper' || f === 'fadeaway') && dist < 5.4 && dist > 3.6) this.shoot(h, this.openness(h) < 1.4 ? 'fadeaway' : 'jumper');
         else if (dist < 1.6) this.shoot(h, 'layup');
         else if (this.phaseT > 3) this.driving = false;
       } else {
@@ -466,6 +501,11 @@ export class Match {
     }
 
     this.defend();
+  }
+
+  /** Flat-out running speed (m/s). */
+  private topSpeed(p: SimPlayer): number {
+    return 3.2 + (p.def.r.speed / 100) * 3.8;
   }
 
   private openness(p: SimPlayer): number {
@@ -513,7 +553,7 @@ export class Match {
   }
 
   private dribbleMove(h: SimPlayer, move: MoveName) {
-    this.startMove(h, move, movePlan(move, h.x, h.z, attackHoop(h.team), h.def.heightM));
+    this.startMove(h, move, movePlan(move, h.x, h.z, attackHoop(h.team), h.def.heightM, { x: h.vx, z: h.vz }));
     this.afterDribble = true;
     // The on-ball defender may bite and lose a step.
     const d = this.players[(1 - h.team) * 5 + h.slot];
@@ -614,7 +654,7 @@ export class Match {
     const timing = MOVE_TIMING[move];
     const ux = (hoop.x - h.x) / (dist || 1);
     const uz = (hoop.z - h.z) / (dist || 1);
-    this.startMove(h, move, movePlan(move, h.x, h.z, hoop, h.def.heightM));
+    this.startMove(h, move, movePlan(move, h.x, h.z, hoop, h.def.heightM, { x: h.vx, z: h.vz }));
     this.phase = 'shot';
     this.phaseT = 0;
     this.driving = false;
@@ -961,7 +1001,7 @@ export class Match {
       }
       const frozen = p.action === 'jump';
 
-      const maxV = (3.2 + (p.def.r.speed / 100) * 3.8) * p.urgency * (p.stance ? 0.6 : 1);
+      const maxV = this.topSpeed(p) * p.urgency * (p.stance ? 0.6 : 1);
       let dx = p.tx - p.x;
       let dz = p.tz - p.z;
       const dist = Math.hypot(dx, dz);
@@ -983,7 +1023,7 @@ export class Match {
           wantZ += (dz / d) * (0.75 - d) * 6;
         }
       }
-      const acc = 9 * dt;
+      const acc = BRAKE * dt;
       p.vx += Math.max(-acc, Math.min(acc, wantX - p.vx));
       p.vz += Math.max(-acc, Math.min(acc, wantZ - p.vz));
       p.x += p.vx * dt;

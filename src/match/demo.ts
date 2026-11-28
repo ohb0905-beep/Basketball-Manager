@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { FixedStepper, STEP_SEC } from '../physics/world';
 import type { Avatar } from './avatars';
 import { MOVE_LABEL, MOVE_TIMING, attackHoop, launchVelocity, movePlan, movePos, type BallBody, type Match, type SimPlayer } from './engine';
-import { DRIBBLE_MOVES, dribbleFor, endHand, isDribbleMove, type DribbleMove, type MoveName } from './moves/clips';
+import { DRIBBLE_MOVES, dribbleFor, endHand, entrySpeed, isDribbleMove, type DribbleMove, type MoveName } from './moves/clips';
 
 export type DemoDeps = {
   match: Match;
@@ -120,7 +120,9 @@ export function createDemo(d: DemoDeps) {
     const x = hoop.x - dir * dist * 0.94;
     const z = dist * 0.34;
     const facing = Math.atan2(hoop.x - x, hoop.z - z);
-    const plan = movePlan(move, x, z, hoop, base.def.heightM);
+    // Run-in moves arrive at the speed they are keyed for.
+    const run = entrySpeed(move) * (base.def.heightM / 1.81);
+    const plan = movePlan(move, x, z, hoop, base.def.heightM, { x: Math.sin(facing) * run, z: Math.cos(facing) * run });
     const sim: SimPlayer = {
       ...base,
       x,

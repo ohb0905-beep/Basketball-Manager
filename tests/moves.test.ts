@@ -126,3 +126,17 @@ test('mirrored dribble moves travel the other way', () => {
   // Facing +X, the player's left is -Z: the right-to-left crossover steps left.
   expect(r.z).toBeLessThan(-0.3);
 });
+
+test('a move picks the player up at the speed they arrive with', () => {
+  const hoop = { x: 10, y: 3.05, z: 0 };
+  const h = 1e-4;
+  for (const move of ['layup', 'floater', 'dunk', 'jumper', 'crossover'] as const) {
+    for (const speed of [0, 2, 4.5, 6]) {
+      const vIn = { x: speed, z: 0 }; // running straight at the hoop
+      const plan = movePlan(move, hoop.x - 3, 0, hoop, 1.95, vIn);
+      const a = movePos(plan, move, 0);
+      const b = movePos(plan, move, h);
+      expect(Math.hypot((b.x - a.x) / h - vIn.x, (b.z - a.z) / h - vIn.z), `${move} at ${speed} m/s`).toBeLessThan(0.05);
+    }
+  }
+});
