@@ -195,6 +195,8 @@ export class Avatar {
   private dribbling = false;
   /** Where this frame's pose has the ball while dribbling (null when not). */
   private dribbleBall: THREE.Vector3 | null = null;
+  /** The chest as the animation had it this frame (the dribble lean goes on top of this). */
+  private chestBase: THREE.Quaternion | null = null;
 
   /** `jumpM`: the player's best vertical jump (m), which caps how high a dunk goes. */
   constructor(assets: AvatarAssets, kit: { jersey: string; shorts: string; trim: string }, skin: number, heightM: number, jumpM = 0.9) {
@@ -626,6 +628,12 @@ export class Avatar {
       // Lean over the ball: chest forward and down towards the dribbling side.
       const chest = this.bones.spine_02;
       if (chest) {
+        // From the animation's pose every frame, never on top of last frame's lean: with the
+        // clock stopped (paused) the mixer leaves the bones as they are, and a lean applied
+        // again and again would fold the player in half.
+        if (dt > 0 || !this.chestBase) this.chestBase = chest.quaternion.clone();
+        else chest.quaternion.copy(this.chestBase);
+        chest.updateMatrixWorld(true);
         const lean = new THREE.Quaternion()
           .setFromAxisAngle(fwd, THREE.MathUtils.degToRad(8) * side * this.dribW)
           .multiply(new THREE.Quaternion().setFromAxisAngle(right, -THREE.MathUtils.degToRad(12) * this.dribW));
