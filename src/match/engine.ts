@@ -4,7 +4,7 @@
 // engine holds it in hands, carries passes kinematically and launches shots with a real
 // velocity, then reads where it goes.
 import { COURT, HOOP, hoopCenter } from '../court/spec';
-import { MOVE_CLIPS, DRIBBLE_MOVES, DRIVE_ENTRY, dribbleFor, endHand, entrySpeed, isDribbleMove, type MoveName } from './moves/clips';
+import { MOVE_CLIPS, DRIBBLE_MOVES, DRIVE_ENTRY, PULLUP_ENTRY, dribbleFor, endHand, entrySpeed, isDribbleMove, type MoveName } from './moves/clips';
 import { PoseTrack } from './moves/keys';
 import type { PlayerDef, TeamDef } from './roster';
 
@@ -18,6 +18,7 @@ export const MOVE_TIMING = Object.fromEntries(
 
 export const MOVE_LABEL: Record<MoveName, string> = {
   jumper: '점프슛',
+  pullup: '풀업 점프슛',
   fadeaway: '페이더웨이',
   floater: '플로터',
   layup: '레이업',
@@ -274,6 +275,8 @@ export class Match {
   private decideT = 1;
   private driving = false;
   private driveFinish: MoveName = 'layup';
+  /** On a drive that ends in a jump shot: fade away (true) or pull up (false), once read. */
+  private pullFade: boolean | null = null;
   private afterDribble = false;
   private dribbleChain = 0;
   /** Where the ball is in a player's hands, from the rendered skeleton (set by the view). */
@@ -602,12 +605,20 @@ export class Match {
         const f = this.driveFinish;
         const speed = Math.hypot(h.vx, h.vz);
         if (f === 'jumper' || f === 'fadeaway') {
-          // Pull-up: brake to a stop (jump stop) so the shot starts from the floor, not a sprint.
-          if (dist < 5.4 + (speed * speed) / (2 * BRAKE) + 0.3) {
+          // Pull-up: come down to the speed the pull-up is keyed for (a fadeaway needs a stop
+          // to lean back from), then hop into the jump stop and go up.
+          // Pull-up or fadeaway is read once, on entering the shooting zone: a defender right
+          // on the hip means lean away from him; otherwise stop and rise over him.
+          if (this.pullFade === null && dist < 8) this.pullFade = this.openness(h) < 0.9;
+          const fade = this.pullFade ?? false;
+          const sc = h.def.heightM / 1.81;
+          const want = fade ? 1 : PULLUP_ENTRY * sc;
+          if (dist < 5.4 + Math.max(0, speed * speed - want * want) / (2 * BRAKE) + 0.6) h.urgency = Math.min(h.urgency, want / this.topSpeed(h));
+          if (fade && dist < 5.4 + (speed * speed) / (2 * BRAKE) + 0.3) {
             h.tx = h.x;
             h.tz = h.z;
           }
-          if (speed < 1 && dist < 6.2) this.shoot(h, this.openness(h) < 1.4 ? 'fadeaway' : 'jumper');
+          if (dist < 6.2 && (fade ? speed < 1 : speed < want + 0.4)) this.shoot(h, fade ? 'fadeaway' : speed > 1.5 ? 'pullup' : 'jumper');
         } else {
           // Run-in finishes are keyed for a drive at DRIVE_ENTRY: ease to that speed on the way in.
           const trigger = f === 'floater' ? 4.2 : f === 'dunk' ? 2.4 : 2.2;
@@ -835,6 +846,7 @@ export class Match {
 
   private startDrive(h: SimPlayer) {
     this.driving = true;
+    this.pullFade = null;
     this.phaseT = 0;
     // How this drive will finish, decided up front.
     const canDunk = h.def.heightM >= 1.98 || h.def.r.inside >= 80;

@@ -162,6 +162,64 @@ const jumper: MoveDef = {
   ],
 };
 
+// ---- Pull-up jumper: off the dribble at speed, a hop into a two-foot jump stop, then up ----
+/** Shift keys later by `dt` and forward by `dz` on the floor (feet and travel). */
+function shiftKeys(keys: Key[], dt: number, dz: number): Key[] {
+  let travel = 0;
+  return keys.map((k) => {
+    const pose: Partial<Pose> = { ...k.pose };
+    if (pose.footR) pose.footR = [pose.footR[0], pose.footR[1], pose.footR[2] + dz];
+    if (pose.footL) pose.footL = [pose.footL[0], pose.footL[1], pose.footL[2] + dz];
+    if (k.pose.travel) travel = k.pose.travel[1];
+    pose.travel = [0, travel + dz];
+    return { t: k.t + dt, pose };
+  });
+}
+/** Speed the pull-up is keyed to come in at (m/s, model scale). */
+export const PULLUP_ENTRY = 3.0;
+const PULLUP_STOP = 0.25; // when the jump shot proper starts
+const PULLUP_DZ = 0.55; // ground covered by the hop and stop
+const pullup: MoveDef = {
+  keys: [
+    {
+      t: 0,
+      travelVel: [0, PULLUP_ENTRY],
+      pose: {
+        ...STAND,
+        // Last dribble picked up into both hands as the right foot lands.
+        hips: [0, 0.9, 0.0],
+        hipsRot: [10, 0, 0],
+        spine: [8, 0, 0],
+        head: [-6, 0, 0],
+        footR: [-0.15, 0.086, 0.15],
+        footL: [0.15, 0.16, -0.1],
+        handR: [-0.2, 0.95, 0.24],
+        palmR: [0.6, 0.6, 0.2],
+        fingersR: [0.1, 0.2, 1],
+        handL: [0.16, 1.02, 0.26],
+        palmL: [-1, 0.1, 0],
+        fingersL: [0, 0.4, 1],
+        curlR: 0.15,
+        curlL: 0.15,
+      },
+    },
+    {
+      t: 0.1,
+      // Hop: both feet off the floor, ball tucked at the waist.
+      pose: { hips: [0, 0.95, 0.02], travel: [0, 0.28], footR: [-0.15, 0.14, 0.45], footL: [0.15, 0.12, 0.4], handR: [-0.14, 1.0, 0.22], handL: [0.12, 1.07, 0.25] },
+    },
+    {
+      t: 0.2,
+      // Two-foot jump stop, square to the rim, knees loading.
+      pose: { hips: [0, 0.84, -0.05], hipsRot: [12, 0, 0], travel: [0, 0.46], footR: [-0.16, 0.086, PULLUP_DZ], footL: [0.15, 0.086, PULLUP_DZ - 0.14] },
+    },
+    // ...and from there the jump shot, picked up from its gather; the body settles over the
+    // planted feet for the last few centimetres (a jump stop takes ~0.15 s, not an instant).
+    ...shiftKeys(jumper.keys, PULLUP_STOP, PULLUP_DZ).map((k, i) => (i === 0 ? { ...k, pose: { ...k.pose, travel: [0, 0.52] as [number, number] } } : k)),
+  ],
+  ball: [[0, 'both'], ...jumper.ball.slice(1).map(([t, h]) => [t + PULLUP_STOP, h] as [number, BallHold])],
+};
+
 // ---- Fadeaway: lean back away from the defender, right knee kicks up --------------------
 const fadeaway: MoveDef = {
   keys: [
@@ -905,6 +963,7 @@ export function mirrorMove(m: MoveDef): MoveDef {
 
 export const MOVE_CLIPS = {
   jumper,
+  pullup,
   fadeaway,
   floater,
   layup,
