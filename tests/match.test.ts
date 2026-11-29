@@ -1,52 +1,12 @@
 import { HOOP } from '../src/court/spec';
-import { CONTEST_JUMP_SEC, CONTEST_SEC, MOVE_TIMING, Match, type Coverage, attackHoop, isThree, launchVelocity, type BallBody, type V3 } from '../src/match/engine';
+import { CONTEST_JUMP_SEC, CONTEST_SEC, MOVE_TIMING, Match, type Coverage, attackHoop, isThree, launchVelocity } from '../src/match/engine';
 import { AWAY, HOME } from '../src/match/roster';
 import { MOVE_CLIPS, dribbleFor, endHand } from '../src/match/moves/clips';
+import { simpleBall } from './helpers/simpleBall';
 
 /** Stats of everybody who played (starters and bench), optionally for one team. */
 const allStats = (m: Match, team?: 0 | 1) =>
   ([0, 1] as const).filter((t) => team === undefined || t === team).flatMap((t) => m.roster(t).map((d) => m.state(d).stats));
-
-/** Ballistic ball with a floor bounce; no rim, so aimed misses always miss. */
-function simpleBall(): BallBody {
-  let p: V3 = { x: 0, y: 1, z: 0 };
-  let v: V3 = { x: 0, y: 0, z: 0 };
-  let free = false;
-  return {
-    hold(q) {
-      p = { ...q };
-      v = { x: 0, y: 0, z: 0 };
-      free = false;
-    },
-    launch(q, w) {
-      p = { ...q };
-      v = { ...w };
-      free = true;
-    },
-    pos: () => p,
-    vel: () => v,
-    step(dt) {
-      if (!free) return;
-      v.y -= 9.81 * dt;
-      const prevY = p.y;
-      p = { x: p.x + v.x * dt, y: p.y + v.y * dt, z: p.z + v.z * dt };
-      // Crude rim: a ball crossing the rim plane off-centre (it would touch the ring) bounces
-      // up and away; a centred ball drops through.
-      for (const h of [attackHoop(0), attackHoop(1)]) {
-        const r = Math.hypot(p.x - h.x, p.z - h.z);
-        if (prevY >= h.y && p.y < h.y && v.y < 0 && r > 0.14 && r < 0.36) {
-          const ox = (p.x - h.x) / (r || 1);
-          const oz = (p.z - h.z) / (r || 1);
-          v = { x: ox * 2.2, y: 2.5, z: oz * 2.2 };
-        }
-      }
-      if (p.y < 0.12 && v.y < 0) {
-        p.y = 0.12;
-        v = { x: v.x * 0.8, y: -v.y * 0.7, z: v.z * 0.8 };
-      }
-    },
-  };
-}
 
 test('launchVelocity lands on the target after T seconds', () => {
   const p = { x: 5, y: 2.5, z: 1 };

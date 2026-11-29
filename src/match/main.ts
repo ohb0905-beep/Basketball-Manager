@@ -11,9 +11,29 @@ import { Avatar, loadAvatarAssets } from './avatars';
 import { createDemo } from './demo';
 import { BONUS_AT, COVERAGE_LABEL, FOUL_OUT, Match, type BallBody, type Coverage, type SimPlayer } from './engine';
 import type { PlayerDef } from './roster';
-import { AWAY, HOME } from './roster';
+import { AWAY as SPIKE_AWAY, HOME as SPIKE_HOME } from './roster';
+import { linkSeasonGame } from '../manager/fromMatch';
 
 const PLAYER_ENV = Number(new URLSearchParams(location.search).get('env') ?? 0.6);
+
+// A season game from the manager hub (match.html?game=<id>), or the two spike teams.
+const store = (() => {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+})();
+const gameParam = new URLSearchParams(location.search).get('game');
+const seasonLink = store ? linkSeasonGame(store, gameParam) : null;
+if (gameParam && !seasonLink) {
+  // A season link that cannot be watched (already played, or the save is gone): say so
+  // instead of quietly starting the demo match, and stop here.
+  document.body.innerHTML = `<div style="position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;color:#e8edf5;font:16px system-ui,'Malgun Gothic',sans-serif"><div>이 경기는 이미 진행됐거나 시즌 저장을 찾을 수 없어요.</div><a href="/manager.html" style="color:#ffc72c;font-weight:700">감독실로 돌아가기 →</a></div>`;
+  await new Promise<never>(() => {});
+}
+const HOME = seasonLink?.home ?? SPIKE_HOME;
+const AWAY = seasonLink?.away ?? SPIKE_AWAY;
 
 const canvas = document.getElementById('app') as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -82,6 +102,7 @@ css.textContent = `
   .tag .nm { font: 600 11px system-ui; color: #fff; margin-top: 1px; white-space: nowrap; }
   .tag.ball .nm { color: #ffc72c; }
   #loading { inset: 0; display: flex; align-items: center; justify-content: center; font-size: 16px; background: #050608; }
+  #back { top: 62px; left: 14px; padding: 8px 12px; pointer-events: auto; color: #ffc72c; font-weight: 700; text-decoration: none; }
 `;
 document.head.appendChild(css);
 const hud = document.createElement('div');
@@ -115,6 +136,7 @@ hud.innerHTML = `
     <button data-speed="1" class="on">1x</button><button data-speed="2">2x</button><button data-speed="4">4x</button><button data-speed="8">8x</button>
     <div class="sep"></div><button id="cam">카메라: 중계</button><button id="boxBtn">기록 (B)</button><button id="tacBtn">수비 전술 (T)</button><button id="subsBtn">교체 (S)</button><button id="demoBtn">기술 시연 (M)</button>
   </div>
+  <a id="back" class="hud panel" href="/manager.html" style="display:none">감독실로 돌아가기 →</a>
   <div id="loading" class="hud">Chase Center 불러오는 중…</div>`;
 document.body.appendChild(hud);
 const $ = (id: string) => document.getElementById(id)!;
@@ -383,11 +405,19 @@ addEventListener('keydown', (e) => {
 
 // --- HUD updates ----------------------------------------------------------------------------
 let subsTick = 0;
+let seasonSaved = false;
 let shownEvents = -1;
 function updateHud() {
   $('s0').textContent = String(match.score[0]);
   $('s1').textContent = String(match.score[1]);
   $('q').textContent = match.phase === 'final' ? '종료' : `${match.quarter}Q`;
+  if (match.phase === 'final' && seasonLink && !seasonSaved) {
+    seasonSaved = true;
+    const ok = seasonLink.finish(match);
+    const back = $('back');
+    back.textContent = ok ? '결과 저장됨 · 감독실로 돌아가기 →' : '결과를 저장하지 못했어요 · 감독실로 돌아가기 →';
+    back.style.display = 'block';
+  }
   $('clock').textContent = match.clockText();
   $('sc').textContent = String(Math.max(0, Math.ceil(match.shotClock)));
   subsTick += 1;
