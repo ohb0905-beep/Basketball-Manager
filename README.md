@@ -21,7 +21,7 @@ npm run dev
 
 ## 3D 경기장 만들기
 
-관전 화면은 Blender로 만든 경기장 파일(`public/assets/`)을 읽어요. 이 파일은 용량이 커서 저장소에 없으니 처음 한 번 만들어야 해요.
+관전 화면은 Blender로 만든 경기장 파일(`public/assets/`)을 읽어요. 완성된 파일이 저장소에 들어 있어서 보통은 바로 실행돼요. 큰 파일(`.glb`, `.hdr`)은 Git LFS로 올려 두었으니, 받은 뒤 경기장이 안 뜨면 `git lfs pull`을 실행하세요. 경기장을 고쳐서 다시 만들 때만 아래 명령을 쓰면 돼요.
 
 ```powershell
 npm run court; npm run screens
