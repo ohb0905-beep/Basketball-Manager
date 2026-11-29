@@ -7,7 +7,7 @@ export default defineConfig({
   build: {
     target: 'es2022',
     rollupOptions: {
-      input: { index: 'index.html', match: 'match.html', moves: 'moves.html', manager: 'manager.html' },
+      input: { match: 'match.html', moves: 'moves.html', manager: 'manager.html' },
     },
   },
 });
